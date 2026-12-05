@@ -1,0 +1,21 @@
+services:
+  wohin:
+    image: ghcr.io/yniverz/wohin:0.1
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      WOHIN_TITLE: wohin
+      # where wohin is reached – used for the QR codes on labels and as the OAuth issuer of the MCP endpoint
+      WOHIN_PUBLIC_URL: https://inventory.example.com
+      # behind an authenticating reverse proxy (recommended): it sends the secret header X-Wohin-Key on every
+      # request and the signed-in user's email in the header below
+      # WOHIN_PROXY_KEY: change-me
+      # WOHIN_USER_HEADER: X-Remote-User
+      # WOHIN_USERS: you@example.com         # optional: only these users
+      # WOHIN_CODE_PREFIX: W-                # automatic codes: W-0001, W-0002 …
+    volumes:
+      - data:/data
+
+volumes:
+  data:

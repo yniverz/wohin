@@ -1,0 +1,74 @@
+# wohin
+
+A personal inventory: everything you own and where it is. Search it from your phone, put new things away with
+suggestions where they fit, print QR labels for boxes on a Brother P-touch – and ask Claude about it through MCP
+("I need an adapter from A to C – what do I have?", "where does this go?").
+
+- **One tree of places**: sites (homes, an office, a storage unit) → places (room, shelf, compartment, drawer) →
+  boxes (containers that move together with their content) → items. Items can contain things too (a toolbox).
+  Places and boxes carry a short description of what belongs there.
+- **Items**: name, photos (downscaled and turned upright on the server), category, tags, quantity for counted things
+  (screws, batteries), free properties (`connector A` = `USB-C male`), notes. Every change is in the history.
+- **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
+  extra codes match exactly.
+- **Codes and labels**: boxes get an automatic code (`W-0042`) or the one you wrote on them (`12`, `K3`). Existing
+  barcodes can be linked as extra codes. Labels are 1-bit PNGs (360 dpi, QR code + code + name) or P-touch Editor
+  `.lbx` files with many labels on one strip of 24 mm tape. The QR code opens the box's page; an unknown code offers to
+  create or assign it.
+- **Phone first**: plain web app, camera upload, works as a home-screen app. No build step, no JavaScript framework.
+  UI follows the [Stipple design system](https://github.com/yniverz/stipple-design-system) (vendored v1.1.0).
+- **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
+  added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
+  suggest a location, add, update, move, adjust quantity, link codes, delete (empty entries only), photos, recent changes.
+
+## Run
+
+```sh
+docker run -d -p 8080:8080 -v wohin-data:/data -e WOHIN_PUBLIC_URL=http://localhost:8080 ghcr.io/yniverz/wohin:0.1
+```
+
+or see [`compose.example.yml`](compose.example.yml). From source: `go run ./cmd/wohin` (Go 1.27), data in `./data`.
+
+Without `WOHIN_USER_HEADER` wohin runs in **single-user mode without any sign-in** – only for local use. On a network,
+put it behind an authenticating reverse proxy:
+
+| Variable | Meaning |
+|---|---|
+| `WOHIN_PROXY_KEY` | every request (except `/healthz`) must carry header `X-Wohin-Key` with this value; set it in the proxy |
+| `WOHIN_USER_HEADER` | header with the signed-in user's email (e.g. `X-Remote-User`); only trusted together with the key |
+| `WOHIN_USERS` | optional comma-separated list of emails allowed to use wohin |
+| `WOHIN_PUBLIC_URL` | external address (QR codes, OAuth issuer); default: taken from the request |
+| `WOHIN_TITLE` | name shown in the UI (default `wohin`) |
+| `WOHIN_CODE_PREFIX`, `WOHIN_CODE_DIGITS` | automatic codes (default `W-` and 4 → `W-0001`) |
+| `WOHIN_DATA`, `WOHIN_LISTEN` | data directory (default `./data`, image `/data`) and listen address (default `:8080`) |
+
+The proxy must let these paths through **without** its sign-in, because MCP clients call them from their own servers
+(wohin authenticates them itself with OAuth): `/mcp`, `/token`, `/register`, `/.well-known/`. Everything else – the
+UI, the API and the OAuth consent page `/authorize` – belongs behind the sign-in.
+
+## Claude / MCP
+
+Connector URL: `https://<your wohin>/mcp`.
+
+- **claude.ai**: Settings → Connectors → add custom connector → the URL. You sign in through your proxy and allow
+  access on wohin's consent page. The connector then works in the Claude apps too.
+- **Claude Code**: `claude mcp add --transport http wohin https://<your wohin>/mcp`, then `/mcp` to sign in.
+
+Connected clients are listed (and can be disconnected) under Settings. Only hashes of tokens are stored; access tokens
+live 1 hour, refresh tokens 30 days and rotate.
+
+## Labels
+
+Made for 24 mm TZe tape on a PT-P700-class printer (which prints 18 mm of it). PNG: insert it in P-touch Editor
+(Insert → Picture) and scale it to the tape. `.lbx`: open it directly – the format is reverse-engineered
+(see [bil-lbx](https://github.com/orochi235/bil-lbx)), so check the preview before printing. Collect several boxes on
+the label list to print them on one strip.
+
+## Backup
+
+Everything is in the data directory: `wohin.db` (SQLite, WAL mode) and `photos/`. Settings → Backup exports the
+inventory as JSON.
+
+## License
+
+[NCPUL](LICENSE.md) – free for non-commercial use.

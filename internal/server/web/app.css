@@ -1,0 +1,100 @@
+/* wohin – product styles on top of Stipple (stipple.css stays unchanged). */
+
+.topbar { flex: none; }
+.topbar .brand { color: var(--text); text-decoration: none; }
+.topbar .search { flex: 1; min-width: 0; max-width: 560px; }
+.topbar .search input { width: 100%; }
+.topbar .nav { flex-wrap: nowrap; }
+
+.view { justify-content: center; align-items: flex-start; }
+.col { width: 100%; max-width: 780px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.col > .panel { flex: none; }
+.panel-head h2, .panel-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.panel-head .meta { white-space: nowrap; }
+
+/* breadcrumbs */
+.crumbs { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+.crumbs a { color: var(--muted); text-decoration: none; }
+.crumbs a:hover { color: var(--text); text-decoration: underline; }
+.crumbs .sep { color: var(--faint); }
+
+/* entry head */
+.ehead { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.ehead .title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ehead .title h2 { overflow-wrap: anywhere; }
+.ehead .desc { white-space: pre-wrap; color: var(--muted); margin: 0; }
+.ehead .notes { white-space: pre-wrap; margin: 0; }
+.codetag { font: 600 12px var(--mono); border: 1px solid var(--line-hi); border-radius: 6px; padding: 2px 8px; color: var(--text); background: var(--fill); }
+.qty { display: inline-flex; align-items: center; gap: 6px; }
+.qty .n { font: 600 15px var(--mono); min-width: 2ch; text-align: center; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* lists of entries */
+.list { display: flex; flex-direction: column; }
+.list .li { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; min-width: 0; }
+.list .li:last-child { border-bottom: 0; }
+.list .li:hover { background: var(--fill-hi); }
+.list .li .th { width: 44px; height: 44px; border-radius: 8px; flex: none; object-fit: cover; background: var(--fill); border: 1px solid var(--line); }
+.list .li .th.none { display: flex; align-items: center; justify-content: center; font: 600 11px var(--mono); color: var(--faint); }
+.list .li .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.list .li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .li .sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .li .side { display: flex; align-items: center; gap: 8px; flex: none; }
+.list .empty-li { padding: 14px 18px; color: var(--muted); font-size: 13px; }
+.list .li.pick { cursor: pointer; }
+.list .li.sel { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); }
+
+/* photos */
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.photos img, .photos .uploading { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; cursor: zoom-in; background: var(--fill); }
+.bigphoto { max-width: 100%; max-height: 70vh; display: block; margin: 0 auto 12px; border-radius: 10px; }
+
+/* forms */
+.form .field:first-child { margin-top: 0; }
+.form input[type=text], .form input[type=number], .form input:not([type]), .form textarea, .form select { width: 100%; }
+.form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.form .two > .field, .form .qtyrow > .field { margin-top: 0; }
+.form .qtyrow { margin-top: 8px; }
+.photopick .btn { width: 100%; }
+.photopick .photos:not(:empty) { margin-top: 8px; }
+.form .qtyrow { display: grid; grid-template-columns: 120px 120px; gap: 12px; }
+.form .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.props { display: flex; flex-direction: column; gap: 8px; }
+.props .prop { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; }
+.parentbox { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); min-height: 42px; }
+.parentbox .p { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.suggest { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.suggest button { justify-content: flex-start; text-align: left; font-weight: 450; font-size: 13px; }
+.suggest .why { color: var(--muted); font-size: 12px; }
+.filepick input[type=file] { display: none; }
+
+/* labels */
+.labelimg { width: auto; height: auto; max-width: 100%; max-height: 80px; background: #fff; border-radius: 6px; border: 1px solid var(--line); display: block; }
+.labels { display: flex; flex-direction: column; gap: 10px; }
+.labels .lrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* misc */
+.kv td { overflow-wrap: anywhere; }
+.hist { font-size: 13px; }
+.hist .ev { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.hist .ev:last-child { border-bottom: 0; }
+.hist .ev .meta { flex: none; width: 92px; padding-top: 2px; }
+.hist .ev .what { min-width: 0; overflow-wrap: anywhere; }
+.hist .ev a { color: var(--text); }
+.stats { display: flex; gap: 14px; flex-wrap: wrap; }
+.mcpurl { display: flex; gap: 8px; align-items: center; }
+.mcpurl code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 8px; }
+.scanner video { width: 100%; border-radius: 10px; background: #000; display: block; }
+.consent form { margin-top: 18px; }
+.consent .row { justify-content: center; }
+.consent p { color: var(--muted); font-size: 13.5px; }
+.auth p { color: var(--muted); font-size: 13.5px; text-align: center; }
+dialog { width: min(560px, calc(100vw - 24px)); }
+
+@media (max-width: 860px) {
+  .view { justify-content: flex-start; align-items: center; }   /* column layout: never centre vertically (would cut off the top) */
+  .topbar { flex-wrap: wrap; }
+  .topbar .search { order: 3; flex-basis: 100%; max-width: none; }
+  .topbar .nav { margin-left: auto; }
+  .list .li { padding: 10px 14px; }
+}

@@ -1,0 +1,471 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/yniverz/wohin/internal/label"
+	"github.com/yniverz/wohin/internal/store"
+)
+
+func itoa(i int64) string { return strconv.FormatInt(i, 10) }
+
+func pathID(r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return &store.UserError{Msg: "invalid JSON: " + err.Error()}
+	}
+	return nil
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"user": userFrom(r), "title": s.cfg.Title, "version": s.cfg.Version,
+		"public_url": s.publicURL(r)})
+}
+
+func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
+	st, err := s.st.Stats()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, st)
+}
+
+func (s *Server) children(w http.ResponseWriter, r *http.Request) {
+	var parent *int64
+	if p := r.URL.Query().Get("parent"); p != "" {
+		id, err := strconv.ParseInt(p, 10, 64)
+		if err != nil {
+			s.writeErr(w, &store.UserError{Msg: "bad parent"})
+			return
+		}
+		parent = &id
+	}
+	out, err := s.st.Children(parent)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	var n store.NewEntry
+	if err := decode(r, &n); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	e, err := s.st.Create(n, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, e)
+}
+
+func (s *Server) get(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	f, err := s.st.GetFull(id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, f)
+}
+
+func (s *Server) update(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var p store.Patch
+	if err := decode(r, &p); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	e, err := s.st.Update(id, p, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, e)
+}
+
+func (s *Server) del(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	files, err := s.st.Delete(id, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	s.st.RemoveFiles(files)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) move(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		To   int64  `json:"to"`
+		Code string `json:"code"` // alternatively: the destination's code
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if body.To == 0 && body.Code != "" {
+		to, err := s.st.ByCode(body.Code)
+		if err != nil {
+			s.writeErr(w, &store.UserError{Msg: fmt.Sprintf("no entry has the code %q", body.Code)})
+			return
+		}
+		body.To = to
+	}
+	e, err := s.st.Move(id, body.To, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, e)
+}
+
+func (s *Server) quantity(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		Delta int64 `json:"delta"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	e, err := s.st.AdjustQuantity(id, body.Delta, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, e)
+}
+
+const maxUpload = 30 << 20
+
+func (s *Server) addPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		s.writeErr(w, &store.UserError{Msg: "upload too large or broken (max 30 MB)"})
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+	var out []store.Photo
+	for _, fh := range r.MultipartForm.File["photo"] {
+		f, err := fh.Open()
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		data, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		p, err := s.st.AddPhoto(id, data, actor(r))
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		s.writeErr(w, &store.UserError{Msg: "no file in field \"photo\""})
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) delPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok1 := pathID(r, "id")
+	pid, ok2 := pathID(r, "pid")
+	if !ok1 || !ok2 {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	if err := s.st.DeletePhoto(id, pid, actor(r)); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) coverPhoto(w http.ResponseWriter, r *http.Request) {
+	id, ok1 := pathID(r, "id")
+	pid, ok2 := pathID(r, "pid")
+	if !ok1 || !ok2 {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	if err := s.st.MakeCover(id, pid); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) addAlias(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if err := s.st.AddAlias(id, body.Code, actor(r)); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) delAlias(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	if err := s.st.RemoveAlias(id, r.PathValue("code"), actor(r)); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	hits, err := s.st.Search(q.Get("q"), q.Get("kind"), limit)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, hits)
+}
+
+func (s *Server) suggest(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var tags []string
+	if t := q.Get("tags"); t != "" {
+		tags = strings.Split(t, ",")
+	}
+	out, err := s.st.Suggest(q.Get("name"), q.Get("category"), tags, 8)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) locations(w http.ResponseWriter, r *http.Request) {
+	root, _ := strconv.ParseInt(r.URL.Query().Get("root"), 10, 64)
+	out, err := s.st.Locations(root)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) codeLookup(w http.ResponseWriter, r *http.Request) {
+	id, err := s.st.ByCode(r.PathValue("code"))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]int64{"id": id})
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	out, err := s.st.History(0, limit)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) vocab(w http.ResponseWriter, r *http.Request) {
+	cats, err := s.st.Categories()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	tags, err := s.st.Tags()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string][]string{"categories": cats, "tags": tags})
+}
+
+func (s *Server) export(w http.ResponseWriter, r *http.Request) {
+	ex, err := s.st.ExportAll()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="wohin-export-`+timeNow().UTC().Format("20060102-150405")+`.json"`)
+	writeJSON(w, 200, ex)
+}
+
+func (s *Server) clients(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.Clients()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.RevokeClient(r.PathValue("id")); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// ---- labels
+
+func (s *Server) labelFor(r *http.Request, id int64) (label.Label, error) {
+	e, err := s.st.Get(id)
+	if err != nil {
+		return label.Label{}, err
+	}
+	if e.Code == "" {
+		return label.Label{}, &store.UserError{Msg: fmt.Sprintf("%q has no code yet – give it one first", e.Name)}
+	}
+	return label.Label{URL: s.publicURL(r) + "/c/" + url.PathEscape(e.Code), Code: e.Code, Name: e.Name}, nil
+}
+
+// labelPNG serves /labels/<id>.png (and /labels/<id>.lbx for a single label).
+func (s *Server) labelPNG(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("id")
+	ext := ""
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		name, ext = name[:i], name[i+1:]
+	}
+	id, err := strconv.ParseInt(name, 10, 64)
+	if err != nil || (ext != "png" && ext != "lbx") {
+		http.NotFound(w, r)
+		return
+	}
+	l, err := s.labelFor(r, id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	if ext == "lbx" {
+		s.sendLBX(w, []label.Label{l}, l.Code)
+		return
+	}
+	b, err := label.PNG(l)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-cache")
+	if r.URL.Query().Has("download") {
+		w.Header().Set("Content-Disposition", `attachment; filename="label-`+safeName(l.Code)+`.png"`)
+	}
+	_, _ = w.Write(b)
+}
+
+// labelsLBX serves /labels.lbx?ids=1,2,3 – all labels on one tape.
+func (s *Server) labelsLBX(w http.ResponseWriter, r *http.Request) {
+	var ls []label.Label
+	for _, p := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		id, err := strconv.ParseInt(strings.TrimSpace(p), 10, 64)
+		if err != nil {
+			continue
+		}
+		l, err := s.labelFor(r, id)
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		ls = append(ls, l)
+		if len(ls) > 200 {
+			s.writeErr(w, &store.UserError{Msg: "at most 200 labels at once"})
+			return
+		}
+	}
+	if len(ls) == 0 {
+		s.writeErr(w, &store.UserError{Msg: "no labels selected"})
+		return
+	}
+	s.sendLBX(w, ls, "labels")
+}
+
+func (s *Server) sendLBX(w http.ResponseWriter, ls []label.Label, name string) {
+	b, err := label.LBX(ls, name)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName(name)+`.lbx"`)
+	_, _ = w.Write(b)
+}
+
+func safeName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "label"
+	}
+	return b.String()
+}

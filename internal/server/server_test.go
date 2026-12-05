@@ -1,0 +1,229 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/yniverz/wohin/internal/store"
+)
+
+const key = "proxy-secret"
+const me = "owner@example.com"
+
+func setup(t *testing.T) (*httptest.Server, *store.Store) {
+	t.Helper()
+	st, err := store.Open(store.Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	s := New(Config{ProxyKey: key, UserHeader: "X-NetBird-User", Users: map[string]bool{me: true}, PublicURL: "https://inv.example.com"},
+		st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return ts, st
+}
+
+type req struct {
+	method, path, body, user, ctype string
+	noKey, noCSRF                   bool
+	hdr                             map[string]string
+}
+
+func do(t *testing.T, ts *httptest.Server, r req) (*http.Response, string) {
+	t.Helper()
+	if r.method == "" {
+		r.method = "GET"
+	}
+	hr, _ := http.NewRequest(r.method, ts.URL+r.path, strings.NewReader(r.body))
+	if !r.noKey {
+		hr.Header.Set("X-Wohin-Key", key)
+	}
+	if r.user != "" {
+		hr.Header.Set("X-NetBird-User", r.user)
+	}
+	if r.method != "GET" && !r.noCSRF {
+		hr.Header.Set("X-Wohin", "1")
+	}
+	ct := r.ctype
+	if ct == "" && r.body != "" {
+		ct = "application/json"
+	}
+	if ct != "" {
+		hr.Header.Set("Content-Type", ct)
+	}
+	for k, v := range r.hdr {
+		hr.Header.Set(k, v)
+	}
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(hr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	return resp, string(b)
+}
+
+func TestAuthAndAPI(t *testing.T) {
+	ts, _ := setup(t)
+	if r, _ := do(t, ts, req{path: "/healthz", noKey: true}); r.StatusCode != 200 {
+		t.Fatal("healthz", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{path: "/api/me", user: me, noKey: true}); r.StatusCode != 403 {
+		t.Fatal("no key", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{path: "/api/me"}); r.StatusCode != 401 {
+		t.Fatal("no user", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{path: "/api/me", user: "other@example.com"}); r.StatusCode != 401 {
+		t.Fatal("foreign user", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`, noCSRF: true}); r.StatusCode != 403 {
+		t.Fatal("csrf", r.StatusCode)
+	}
+	r, body := do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`})
+	if r.StatusCode != 201 {
+		t.Fatal(r.StatusCode, body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"box","name":"Box","parent_id":1,"code":"K3"}`})
+	if !strings.Contains(body, `"code":"K3"`) {
+		t.Fatal(body)
+	}
+	if r, _ := do(t, ts, req{path: "/c/k3", user: me}); r.StatusCode != 302 || r.Header.Get("Location") != "/#/e/2" {
+		t.Fatal("code redirect", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r, _ := do(t, ts, req{path: "/c/nope", user: me}); r.Header.Get("Location") != "/#/code/nope" {
+		t.Fatal("unknown code redirect", r.Header.Get("Location"))
+	}
+	if r, b := do(t, ts, req{path: "/labels/2.png", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "\x89PNG") {
+		t.Fatal("label", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{path: "/labels/1.png", user: me}); r.StatusCode != 400 {
+		t.Fatal("label without code", r.StatusCode)
+	}
+	if r, b := do(t, ts, req{path: "/labels.lbx?ids=2", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "PK") {
+		t.Fatal("lbx", r.StatusCode)
+	}
+	_, body = do(t, ts, req{path: "/api/entries/2", user: me})
+	var f store.Full
+	_ = json.Unmarshal([]byte(body), &f)
+	if f.Name != "Box" || len(f.Path) != 1 || f.History[0].Actor != me {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestOAuthAndMCP(t *testing.T) {
+	ts, _ := setup(t)
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`})
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"USB-C Ladekabel","parent_id":1}`})
+
+	// unauthenticated MCP → 401 with metadata pointer
+	r, _ := do(t, ts, req{method: "POST", path: "/mcp", body: `{}`, noCSRF: true})
+	if r.StatusCode != 401 || !strings.Contains(r.Header.Get("WWW-Authenticate"), "https://inv.example.com/.well-known/oauth-protected-resource") {
+		t.Fatal("mcp 401", r.StatusCode, r.Header.Get("WWW-Authenticate"))
+	}
+	if r, _ := do(t, ts, req{path: "/.well-known/oauth-authorization-server"}); r.StatusCode != 200 {
+		t.Fatal("meta", r.StatusCode)
+	}
+	// registration: foreign redirect refused
+	if r, _ := do(t, ts, req{method: "POST", path: "/register", body: `{"redirect_uris":["https://evil.example/cb"]}`}); r.StatusCode != 400 {
+		t.Fatal("evil redirect", r.StatusCode)
+	}
+	cb := "https://claude.ai/api/mcp/auth_callback"
+	_, body := do(t, ts, req{method: "POST", path: "/register", body: `{"redirect_uris":["` + cb + `"],"client_name":"Claude"}`})
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal([]byte(body), &reg)
+
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	q := url.Values{"client_id": {reg.ClientID}, "redirect_uri": {cb}, "response_type": {"code"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "state": {"xyz"}}
+	// consent page needs the SSO user
+	if r, _ := do(t, ts, req{path: "/authorize?" + q.Encode()}); r.StatusCode != 401 {
+		t.Fatal("authorize without user", r.StatusCode)
+	}
+	_, page := do(t, ts, req{path: "/authorize?" + q.Encode(), user: me})
+	m := regexp.MustCompile(`name="nonce" value="([^"]+)"`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("no nonce in", page)
+	}
+	q.Set("nonce", m[1])
+	q.Set("decision", "allow")
+	r, _ = do(t, ts, req{method: "POST", path: "/authorize", user: me, body: q.Encode(), ctype: "application/x-www-form-urlencoded",
+		hdr: map[string]string{"Origin": "https://inv.example.com"}})
+	loc, _ := url.Parse(r.Header.Get("Location"))
+	if r.StatusCode != 303 || loc.Query().Get("state") != "xyz" || loc.Query().Get("code") == "" {
+		t.Fatal("authorize redirect", r.StatusCode, r.Header.Get("Location"))
+	}
+	code := loc.Query().Get("code")
+	tok := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {reg.ClientID}, "redirect_uri": {cb}, "code_verifier": {"wrong" + verifier}}
+	if r, _ := do(t, ts, req{method: "POST", path: "/token", body: tok.Encode(), ctype: "application/x-www-form-urlencoded"}); r.StatusCode != 400 {
+		t.Fatal("bad verifier accepted")
+	}
+	// the code was consumed by the failed attempt → get a new one
+	_, page = do(t, ts, req{path: "/authorize?" + q.Encode(), user: me})
+	q.Set("nonce", regexp.MustCompile(`name="nonce" value="([^"]+)"`).FindStringSubmatch(page)[1])
+	r, _ = do(t, ts, req{method: "POST", path: "/authorize", user: me, body: q.Encode(), ctype: "application/x-www-form-urlencoded"})
+	loc, _ = url.Parse(r.Header.Get("Location"))
+	tok.Set("code", loc.Query().Get("code"))
+	tok.Set("code_verifier", verifier)
+	r, body = do(t, ts, req{method: "POST", path: "/token", body: tok.Encode(), ctype: "application/x-www-form-urlencoded"})
+	var tr struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal([]byte(body), &tr)
+	if r.StatusCode != 200 || tr.Access == "" {
+		t.Fatal("token", r.StatusCode, body)
+	}
+	bearer := map[string]string{"Authorization": "Bearer " + tr.Access}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`})
+	if !strings.Contains(body, `"protocolVersion":"2025-06-18"`) {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`})
+	if !strings.Contains(body, "search_inventory") {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_inventory","arguments":{"query":"kabel"}}}`})
+	if !strings.Contains(body, "USB-C Ladekabel") || !strings.Contains(body, `Home`) {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"box","name":"Cables","parent":"1","properties":{"color":"red"}}}}`})
+	if !strings.Contains(body, `W-0001`) {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"move_entry","arguments":{"entry":"2","to":"W-0001"}}}`})
+	if !strings.Contains(body, "Home › Cables (W-0001)") {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_entry","arguments":{"entry":"W-0001"}}}`})
+	if !strings.Contains(body, `"isError":true`) {
+		t.Fatal("non-empty delete", body)
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_entry","arguments":{"entry":"2"}}}`})
+	if !strings.Contains(body, "mcp:Claude ("+me+")") {
+		t.Fatal("actor in history", body)
+	}
+	// refresh rotation
+	rf := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tr.Refresh}, "client_id": {reg.ClientID}}
+	if r, _ := do(t, ts, req{method: "POST", path: "/token", body: rf.Encode(), ctype: "application/x-www-form-urlencoded"}); r.StatusCode != 200 {
+		t.Fatal("refresh")
+	}
+	if r, _ := do(t, ts, req{method: "POST", path: "/token", body: rf.Encode(), ctype: "application/x-www-form-urlencoded"}); r.StatusCode != 400 {
+		t.Fatal("refresh reuse accepted")
+	}
+}

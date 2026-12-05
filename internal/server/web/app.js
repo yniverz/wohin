@@ -1,0 +1,708 @@
+// wohin – web UI. Plain JS, no build step. User text goes through textContent only (strict CSP, no innerHTML).
+'use strict';
+
+// ---------- i18n (German if the browser prefers it, else English)
+const DE = (navigator.language || '').toLowerCase().startsWith('de');
+const T = {
+  search: ['Suchen … (Name, Code, Kategorie)', 'Search … (name, code, category)'],
+  labels: ['Etiketten', 'Labels'], settings: ['Einstellungen', 'Settings'], close: ['Schließen', 'Close'],
+  site: ['Standort', 'Site'], place: ['Ort', 'Place'], box: ['Kiste', 'Box'], item: ['Gegenstand', 'Item'],
+  sites: ['Standorte', 'Sites'], newSite: ['Standort anlegen', 'Add site'], recent: ['Zuletzt geändert', 'Recent changes'],
+  noSites: ['Noch nichts da. Leg zuerst einen Standort an – z. B. deine Wohnung.', 'Nothing here yet. Start with a site – e.g. your home.'],
+  results: ['Treffer', 'results'], nothing: ['Nichts gefunden.', 'Nothing found.'], similar: ['ähnlich geschrieben', 'similar spelling'],
+  contents: ['Inhalt', 'Contents'], empty: ['Leer.', 'Empty.'], photos: ['Fotos', 'Photos'], history: ['Verlauf', 'History'],
+  add: ['Hinzufügen', 'Add'], edit: ['Bearbeiten', 'Edit'], move: ['Verschieben', 'Move'], photo: ['Foto', 'Photo'],
+  label: ['Etikett', 'Label'], del: ['Löschen', 'Delete'], save: ['Speichern', 'Save'], saveMore: ['Speichern & noch eins', 'Save & add another'],
+  cancel: ['Abbrechen', 'Cancel'], name: ['Name', 'Name'], code: ['Code', 'Code'], category: ['Kategorie', 'Category'],
+  tags: ['Tags (mit Komma getrennt)', 'Tags (comma separated)'], quantity: ['Menge', 'Quantity'], unit: ['Einheit', 'Unit'],
+  counted: ['Wird gezählt (z. B. Schrauben, Batterien)', 'Counted (e.g. screws, batteries)'],
+  description: ['Was gehört hier hinein?', 'What belongs here?'], descItem: ['Beschreibung', 'Description'], notes: ['Notizen', 'Notes'],
+  props: ['Eigenschaften', 'Properties'], addProp: ['Eigenschaft hinzufügen', 'Add property'], key: ['z. B. Anschluss A', 'e.g. connector A'],
+  value: ['z. B. USB-C Stecker', 'e.g. USB-C male'], where: ['Wo?', 'Where?'], choose: ['Auswählen', 'Choose'],
+  noParent: ['Noch kein Ort gewählt', 'No place chosen yet'], suggestions: ['Wohin damit? Hier liegt Ähnliches:', 'Where to? Similar things are here:'],
+  autoCode: ['Automatischer Code', 'Automatic code'], ownCode: ['Eigene Beschriftung, z. B. 12 oder K3 (leer = automatisch)', 'Own marking, e.g. 12 or K3 (empty = automatic)'],
+  codeOpt: ['Code (optional, z. B. die Nummer auf der Kiste)', 'Code (optional, e.g. the number on the box)'],
+  newOf: ['Neu: ', 'New: '], editOf: ['Bearbeiten: ', 'Edit: '], moveTo: ['Verschieben nach …', 'Move to …'],
+  filter: ['Filtern …', 'Filter …'], byCode: ['… oder Code eingeben', '… or enter a code'], go: ['Los', 'Go'],
+  confirmDel: ['Wirklich löschen?', 'Really delete?'], deleted: ['Gelöscht', 'Deleted'], saved: ['Gespeichert', 'Saved'], moved: ['Verschoben', 'Moved'],
+  noCode: ['Hat noch keinen Code.', 'Has no code yet.'], giveCode: ['Code vergeben', 'Assign code'], png: ['PNG laden', 'Download PNG'],
+  lbx: ['P-touch (.lbx)', 'P-touch (.lbx)'], toQueue: ['Zur Etikettenliste', 'Add to label list'], inQueue: ['Auf der Etikettenliste', 'On the label list'],
+  queueEmpty: ['Die Etikettenliste ist leer. Öffne eine Kiste und tippe auf „Etikett“.', 'The label list is empty. Open a box and tap "Label".'],
+  allLbx: ['Alle auf ein Band (.lbx)', 'All on one tape (.lbx)'], clear: ['Liste leeren', 'Clear list'], remove: ['Entfernen', 'Remove'],
+  labelHint: ['PNG: in P-touch Editor über Einfügen → Bild, Höhe aufs Band skalieren. .lbx: direkt öffnen (experimentell – Vorschau prüfen). Für 24-mm-Band.', 'PNG: insert in P-touch Editor (Insert → Picture), scale to the tape. .lbx: open directly (experimental – check the preview). For 24 mm tape.'],
+  aliases: ['Weitere Codes', 'Extra codes'], addAlias: ['Code verknüpfen', 'Link code'], aliasPh: ['z. B. Barcode oder alte Nummer', 'e.g. a barcode or an old number'],
+  scan: ['Scannen', 'Scan'], scanNo: ['Scannen geht in diesem Browser nicht – Code eintippen. QR-Etiketten von wohin öffnet die Kamera-App direkt.', 'This browser cannot scan – type the code. The camera app opens wohin QR labels directly.'],
+  unknownCode: ['Unbekannter Code', 'Unknown code'], unknownText: ['ist noch keinem Eintrag zugeordnet.', 'is not assigned to any entry yet.'],
+  newBoxCode: ['Neue Kiste mit diesem Code', 'New box with this code'], assignCode: ['Einem vorhandenen Eintrag zuordnen', 'Assign to an existing entry'],
+  mcp: ['Claude (MCP)', 'Claude (MCP)'], mcpText: ['Als Connector in claude.ai (Einstellungen → Connectors → eigenen hinzufügen) oder in Claude Code (claude mcp add --transport http wohin <URL>) eintragen. Beim Verbinden fragt wohin nach deiner Erlaubnis.', 'Add as a custom connector in claude.ai (Settings → Connectors) or in Claude Code (claude mcp add --transport http wohin <URL>). wohin asks for your consent when connecting.'],
+  clients: ['Verbundene Clients', 'Connected clients'], noClients: ['Noch keine.', 'None yet.'], revoke: ['Trennen', 'Disconnect'], lastUsed: ['zuletzt', 'last used'],
+  backup: ['Sicherung', 'Backup'], exportJson: ['Alles als JSON exportieren', 'Export everything as JSON'], exportHint: ['Fotos liegen im Datenordner (photos/).', 'Photos are in the data folder (photos/).'],
+  copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
+  cover: ['Als Titelbild', 'Make cover'], putInside: ['Etwas hineinlegen', 'Put something inside'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
+  notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
+  createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
+  deletedEv: ['gelöscht', 'deleted'], photoEv: ['Foto', 'photo'], codeEv: ['Code', 'code'], back: ['Zurück', 'Back'],
+};
+const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
+const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
+
+// ---------- DOM helpers
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+const $ = (id) => document.getElementById(id);
+const view = () => $('view');
+
+function toast(msg, bad) {
+  const el = h('div', { class: 'toast' + (bad ? ' err' : '') , text: msg });
+  $('toasts').append(el);
+  setTimeout(() => el.remove(), bad ? 6000 : 2500);
+}
+
+async function api(method, path, body) {
+  const opt = { method, headers: { 'X-Wohin': '1' } };
+  if (body instanceof FormData) opt.body = body;
+  else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(path, opt);
+  let data = null;
+  try { data = await r.json(); } catch (_) { /* not JSON */ }
+  if (!r.ok) throw new Error((data && data.error) || r.status + ' ' + r.statusText);
+  return data;
+}
+
+function fail(e) { toast(e.message || String(e), true); }
+
+function ago(sec) {
+  const d = Date.now() / 1000 - sec;
+  if (d < 60) return DE ? 'gerade eben' : 'just now';
+  if (d < 3600) return Math.floor(d / 60) + ' min';
+  if (d < 86400) return Math.floor(d / 3600) + ' h';
+  const dt = new Date(sec * 1000);
+  return dt.toLocaleDateString(DE ? 'de-DE' : undefined, { day: '2-digit', month: '2-digit', year: '2-digit' });
+}
+
+function pathText(path) { return (path || []).map((p) => p.name).join(' › '); }
+
+function crumbs(path) {
+  const el = h('div', { class: 'crumbs' });
+  (path || []).forEach((p, i) => {
+    if (i) el.append(h('span', { class: 'sep', text: '›' }));
+    el.append(h('a', { href: '#/e/' + p.id, text: p.name }));
+  });
+  return el;
+}
+
+function qtyText(e) {
+  if (e.quantity === null || e.quantity === undefined) return '';
+  return e.quantity + (e.unit ? ' ' + e.unit : '×');
+}
+
+function thumb(x) {
+  if (x.thumb) return h('img', { class: 'th', src: '/photos/' + x.thumb, alt: '', loading: 'lazy' });
+  return h('span', { class: 'th none', text: (t(x.kind) || '?').slice(0, 2).toUpperCase() });
+}
+
+function entryRow(x, opts) {
+  opts = opts || {};
+  const sub = [];
+  if (opts.showPath && x.path && x.path.length) sub.push(pathText(x.path));
+  if (x.category) sub.push(x.category);
+  if (x.children) sub.push(x.children + ' ' + t('inside'));
+  const side = h('span', { class: 'side' },
+    x.fuzzy ? h('span', { class: 'meta', text: t('similar') }) : null,
+    qtyText(x) ? h('span', { class: 'meta', text: qtyText(x) }) : null,
+    x.code ? h('span', { class: 'codetag', text: x.code }) : null,
+    h('span', { class: 'badge', text: t(x.kind) }));
+  const attrs = { class: 'li' + (opts.pick ? ' pick' : ''), href: opts.pick ? null : '#/e/' + x.id };
+  if (opts.pick) { attrs.onclick = () => opts.pick(x); attrs.role = 'button'; attrs.tabindex = '0'; }
+  return h(opts.pick ? 'div' : 'a', attrs, thumb(x),
+    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), sub.length ? h('span', { class: 'sub', text: sub.join(' · ') }) : null),
+    side);
+}
+
+function panel(title, ...body) {
+  const head = title instanceof Node ? title : h('div', { class: 'panel-head' }, h('h3', { text: title }));
+  return h('section', { class: 'panel' }, head, ...body);
+}
+
+function col(...kids) { return h('div', { class: 'col', 'data-bg': true }, ...kids); }
+
+// ---------- dialog
+function openDialog(title, body) {
+  $('dlg-title').textContent = title;
+  const b = $('dlg-body');
+  b.replaceChildren(body);
+  const d = $('dlg');
+  if (!d.open) d.showModal();
+  return d;
+}
+function closeDialog() { const d = $('dlg'); if (d.open) d.close(); }
+
+// ---------- label list (localStorage)
+const queue = {
+  get() { try { return JSON.parse(localStorage.getItem('wohin.labels') || '[]'); } catch (_) { return []; } },
+  set(ids) { localStorage.setItem('wohin.labels', JSON.stringify(ids)); updateNav(); },
+  add(id) { const q = queue.get(); if (!q.includes(id)) q.push(id); queue.set(q); },
+  remove(id) { queue.set(queue.get().filter((x) => x !== id)); },
+};
+function updateNav() {
+  const n = queue.get().length;
+  $('nav-labels').textContent = t('labels') + (n ? ' (' + n + ')' : '');
+}
+
+// ---------- router
+let current = '';
+async function route() {
+  const hash = location.hash.replace(/^#/, '') || '/';
+  current = hash;
+  const [path, qs] = hash.split('?');
+  const params = new URLSearchParams(qs || '');
+  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  closeDialog();
+  document.title = document.body.dataset.title;
+  if (parts[0] !== 's') $('q').value = '';
+  try {
+    switch (parts[0]) {
+      case undefined: return await home();
+      case 's': return await searchView(parts.slice(1).join('/'));
+      case 'e': return await entryView(+parts[1]);
+      case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code') });
+      case 'edit': return await formView({ id: +parts[1] });
+      case 'code': return await codeView(parts.slice(1).join('/'));
+      case 'labels': return await labelsView();
+      case 'settings': return await settingsView();
+      default: location.hash = '#/';
+    }
+  } catch (e) {
+    view().replaceChildren(col(h('p', { class: 'empty', 'data-bg': true, text: e.message })));
+  }
+}
+
+function render(...kids) {
+  view().replaceChildren(col(...kids));
+  view().scrollTop = 0;
+}
+
+// ---------- home
+async function home() {
+  const [sites, hist, stats] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats')]);
+  const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
+    h('span', { class: 'meta', text: `${stats.item} ${t('item')} · ${stats.box} ${t('box')} · ${stats.place} ${t('place')}` }));
+  const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
+  if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
+  const foot = h('div', { class: 'panel-foot' }, h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
+  const kids = [panel(head, list, foot)];
+  if (hist.length) kids.push(panel(t('recent'), h('div', { class: 'panel-body hist' }, hist.map(eventRow))));
+  render(...kids);
+}
+
+function eventRow(ev) {
+  const what = h('span', { class: 'what' });
+  if (ev.action !== 'deleted') what.append(h('a', { href: '#/e/' + ev.entry_id, text: ev.entry_name }));
+  else what.append(h('span', { text: ev.entry_name }));
+  // photo/code lines say it all in their detail ("photo added"); the others name the action first
+  if ((ev.action === 'photo' || ev.action === 'code') && ev.detail) what.append(' – ' + ev.detail);
+  else what.append(' ' + t(ev.action + 'Ev') + (ev.detail ? ' – ' + ev.detail : ''));
+  return h('div', { class: 'ev' }, h('span', { class: 'meta', text: ago(ev.at) }), what);
+}
+
+// ---------- search
+let searchTimer = 0;
+function setupSearch() {
+  const q = $('q');
+  q.placeholder = t('search');
+  q.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      const v = q.value.trim();
+      const target = v ? '#/s/' + encodeURIComponent(v) : '#/';
+      if (location.hash !== target) history.replaceState(null, '', target);
+      route().then(() => { q.focus(); });
+    }, 220);
+  });
+  $('search-form').addEventListener('submit', (ev) => { ev.preventDefault(); q.blur(); });
+}
+
+async function searchView(q) {
+  if ($('q').value !== q) $('q').value = q;
+  const hits = await api('GET', '/api/search?q=' + encodeURIComponent(q));
+  const head = h('div', { class: 'panel-head' }, h('h3', { text: '„' + q + '“' }), h('span', { class: 'spacer' }), h('span', { class: 'meta', text: hits.length + ' ' + t('results') }));
+  const list = h('div', { class: 'list' }, hits.map((x) => entryRow(x, { showPath: true })));
+  if (!hits.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
+  render(panel(head, list));
+}
+
+// ---------- entry
+async function entryView(id) {
+  const e = await api('GET', '/api/entries/' + id);
+  document.title = e.name + ' – ' + document.body.dataset.title;
+  const title = h('div', { class: 'title' }, h('h2', { text: e.name }), e.code ? h('span', { class: 'codetag', text: e.code }) : null,
+    h('span', { class: 'badge', text: t(e.kind) }));
+  const head = h('div', { class: 'ehead' });
+  if (e.path.length) head.append(crumbs(e.path));
+  head.append(title);
+  if (e.quantity !== null && e.quantity !== undefined) {
+    const n = h('span', { class: 'n', text: e.quantity });
+    const step = async (d) => {
+      try { const x = await api('POST', `/api/entries/${id}/quantity`, { delta: d }); n.textContent = x.quantity; } catch (err) { fail(err); }
+    };
+    head.append(h('div', { class: 'qty' }, h('button', { class: 'icon-btn', 'aria-label': '-1', onclick: () => step(-1), text: '−' }), n,
+      h('button', { class: 'icon-btn', 'aria-label': '+1', onclick: () => step(1), text: '+' }), e.unit ? h('span', { class: 'muted', text: e.unit }) : null));
+  }
+  const info = [];
+  if (e.category) info.push(h('span', { class: 'tag', text: e.category }));
+  for (const tg of e.tags) info.push(h('span', { class: 'tag', text: '#' + tg }));
+  if (info.length) head.append(h('div', { class: 'row' }, info));
+  if (e.description) head.append(h('p', { class: 'desc', text: e.description }));
+  if (e.props.length) head.append(h('table', { class: 'kv' }, e.props.map((p) => h('tr', {}, h('td', { text: p.k }), h('td', { text: p.v })))));
+  if (e.notes) head.append(h('p', { class: 'notes', text: e.notes }));
+  if (e.aliases.length) head.append(h('div', { class: 'row' }, h('span', { class: 'meta', text: t('aliases') + ':' }),
+    e.aliases.map((a) => h('span', { class: 'codetag', text: a.code }))));
+
+  const photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => uploadPhotos(id, photoInput.files, photos) });
+  const actions = h('div', { class: 'actions' },
+    h('a', { class: 'btn small', href: '#/edit/' + id, text: t('edit') }),
+    e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
+    h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
+    e.kind !== 'site' ? h('button', { class: 'small', onclick: () => labelDialog(e), text: t('label') }) : null,
+    h('button', { class: 'small', onclick: () => aliasDialog(e), text: t('addAlias') }),
+    h('span', { class: 'spacer' }),
+    !e.children.length ? h('button', { class: 'small ghost danger', onclick: () => delEntry(e), text: t('del') }) : null);
+  head.append(actions);
+
+  const photos = h('div', { class: 'photos' });
+  e.photos.forEach((p) => photos.append(photoTile(e, p)));
+  const photoPanel = panel(t('photos'), h('div', { class: 'panel-body' }, photos));
+  photoPanel.hidden = !e.photos.length;
+  photos.dataset.panel = '1';
+  photos._panel = photoPanel;
+
+  const addBtns = h('div', { class: 'row' });
+  const canPlace = e.kind === 'site' || e.kind === 'place';
+  addBtns.append(h('a', { class: 'btn small', href: `#/new/item?parent=${id}`, text: '+ ' + t('item') }));
+  addBtns.append(h('a', { class: 'btn small', href: `#/new/box?parent=${id}`, text: '+ ' + t('box') }));
+  if (canPlace) addBtns.append(h('a', { class: 'btn small', href: `#/new/place?parent=${id}`, text: '+ ' + t('place') }));
+  const contHead = h('div', { class: 'panel-head' }, h('h3', { text: t('contents') }), h('span', { class: 'meta', text: String(e.children.length) }), h('span', { class: 'spacer' }), addBtns);
+  const list = h('div', { class: 'list' }, e.children.map((x) => entryRow(x)));
+  if (!e.children.length) list.append(h('div', { class: 'empty-li', text: t('empty') }));
+
+  const kids = [h('section', { class: 'panel' }, head), photoPanel];
+  // a thing usually contains nothing: show its contents only when there are some (adding stays possible)
+  if (e.kind !== 'item' || e.children.length) kids.push(panel(contHead, list));
+  else actions.insertBefore(h('a', { class: 'btn small', href: `#/new/item?parent=${id}`, text: '+ ' + t('putInside') }), actions.querySelector('.spacer'));
+  if (e.history.length) kids.push(panel(t('history'), h('div', { class: 'panel-body hist' }, e.history.map(eventRow))));
+  render(...kids);
+}
+
+function photoTile(e, p) {
+  const img = h('img', { src: '/photos/' + p.thumb, alt: '', loading: 'lazy' });
+  img.addEventListener('click', () => {
+    const body = h('div', {}, h('img', { class: 'bigphoto', src: '/photos/' + p.file, alt: '' }),
+      h('div', { class: 'row' },
+        h('button', { class: 'small', text: t('cover'), onclick: async () => { try { await api('POST', `/api/entries/${e.id}/photos/${p.id}/cover`); closeDialog(); route(); } catch (err) { fail(err); } } }),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
+          if (!confirm(t('confirmDel'))) return;
+          try { await api('DELETE', `/api/entries/${e.id}/photos/${p.id}`); closeDialog(); route(); } catch (err) { fail(err); }
+        } })));
+    openDialog(e.name, body);
+  });
+  return img;
+}
+
+// uploads show a dimmed preview with a growing bar right away
+function uploadPhotos(id, files, grid) {
+  const jobs = [];
+  for (const f of files) {
+    if (f.size > 30 * 1024 * 1024) { toast(t('fileTooBig'), true); continue; }
+    const url = URL.createObjectURL(f);
+    const bar = h('i');
+    const tile = h('div', { class: 'uploading' }, h('img', { src: url, alt: '' }), h('span', { class: 'up-label', text: t('uploading') }), h('div', { class: 'up-bar' }, bar));
+    if (grid) { grid.append(tile); if (grid._panel) grid._panel.hidden = false; }
+    jobs.push(new Promise((resolve) => {
+      const fd = new FormData();
+      fd.append('photo', f);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/entries/${id}/photos`);
+      xhr.setRequestHeader('X-Wohin', '1');
+      xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) bar.style.width = Math.round(ev.loaded / ev.total * 100) + '%'; };
+      xhr.onload = () => {
+        URL.revokeObjectURL(url);
+        if (xhr.status >= 300) { let m = xhr.statusText; try { m = JSON.parse(xhr.responseText).error; } catch (_) {} toast(m, true); tile.remove(); }
+        resolve();
+      };
+      xhr.onerror = () => { toast('upload failed', true); tile.remove(); resolve(); };
+      xhr.send(fd);
+    }));
+  }
+  return Promise.all(jobs).then(() => { if (grid && location.hash === '#/e/' + id) route(); });
+}
+
+async function delEntry(e) {
+  if (!confirm(t('confirmDel') + '\n' + e.name)) return;
+  try {
+    await api('DELETE', '/api/entries/' + e.id);
+    toast(t('deleted'));
+    location.hash = e.parent_id ? '#/e/' + e.parent_id : '#/';
+  } catch (err) { fail(err); }
+}
+
+// ---------- location picker (move, choose parent, assign code)
+async function pickLocation(title, opts) {
+  opts = opts || {};
+  const locs = await api('GET', '/api/locations');
+  return new Promise((resolve) => {
+    const filter = h('input', { type: 'search', placeholder: t('filter'), autocomplete: 'off' });
+    const list = h('div', { class: 'list' });
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase();
+      list.replaceChildren();
+      let n = 0;
+      if (opts.allowTop && !q) list.append(h('div', { class: 'li pick', role: 'button', onclick: () => { closeDialog(); resolve({ id: 0 }); } }, h('span', { class: 'main' }, h('span', { class: 'name', text: t('top') }))));
+      for (const l of locs) {
+        if (opts.exclude && (l.id === opts.exclude || (l.path || []).some((p) => p.id === opts.exclude))) continue;
+        if (opts.kindOK && !opts.kindOK(l)) continue;
+        const text = (pathText(l.path) + ' ' + l.name + ' ' + (l.code || '') + ' ' + (l.description || '')).toLowerCase();
+        if (q && !q.split(/\s+/).every((w) => text.includes(w))) continue;
+        list.append(entryRow(l, { showPath: true, pick: (x) => { closeDialog(); resolve(x); } }));
+        if (++n >= 200) break;
+      }
+      if (!list.children.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
+    };
+    filter.addEventListener('input', draw);
+    const codeIn = h('input', { placeholder: t('byCode'), autocomplete: 'off', enterkeyhint: 'go' });
+    const goCode = async () => {
+      const c = codeIn.value.trim();
+      if (!c) return;
+      try { const r = await api('GET', '/api/code/' + encodeURIComponent(c)); closeDialog(); resolve({ id: r.id }); } catch (err) { fail(err); }
+    };
+    codeIn.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); goCode(); } });
+    const codeRow = h('div', { class: 'row field' }, codeIn, h('button', { class: 'small', text: t('go'), onclick: goCode }), scanButton((c) => { codeIn.value = c; goCode(); }));
+    codeIn.classList.add('spacer');
+    const body = h('div', {}, filter, h('div', { class: 'field' }, list), codeRow);
+    const d = openDialog(title, body);
+    d.addEventListener('close', () => resolve(null), { once: true });
+    draw();
+    setTimeout(() => filter.focus(), 50);
+  });
+}
+
+async function moveDialog(e) {
+  const to = await pickLocation(t('moveTo'), { exclude: e.id, kindOK: (l) => e.kind !== 'place' || l.kind === 'site' || l.kind === 'place' });
+  if (!to) return;
+  try { await api('POST', `/api/entries/${e.id}/move`, { to: to.id }); toast(t('moved')); route(); } catch (err) { fail(err); }
+}
+
+// ---------- barcode scanning (BarcodeDetector where the browser has it)
+function scanButton(onCode) {
+  return h('button', { class: 'small', type: 'button', text: t('scan'), onclick: () => scan(onCode) });
+}
+async function scan(onCode) {
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { toast(t('scanNo'), true); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); } catch (err) { fail(err); return; }
+  const video = h('video', { playsinline: true, muted: true, autoplay: true });
+  video.srcObject = stream;
+  const stop = () => stream.getTracks().forEach((tr) => tr.stop());
+  const prevTitle = $('dlg-title').textContent, prevBody = Array.from($('dlg-body').childNodes);
+  const wasOpen = $('dlg').open;
+  openDialog(t('scan'), h('div', { class: 'scanner' }, video));
+  const det = new window.BarcodeDetector();
+  let alive = true;
+  const restore = () => { if (wasOpen) { $('dlg-title').textContent = prevTitle; $('dlg-body').replaceChildren(...prevBody); } else closeDialog(); };
+  const cancel = h('button', { class: 'small field', text: t('cancel'), onclick: () => { alive = false; stop(); restore(); } });
+  $('dlg-body').append(cancel);
+  const tick = async () => {
+    if (!alive) return;
+    try {
+      const codes = await det.detect(video);
+      if (codes.length) { alive = false; stop(); restore(); onCode(codes[0].rawValue.replace(/^.*\/c\//, '')); return; }
+    } catch (_) { /* frame not ready */ }
+    setTimeout(tick, 250);
+  };
+  setTimeout(tick, 400);
+}
+
+// ---------- extra codes
+function aliasDialog(e) {
+  const input = h('input', { placeholder: t('aliasPh'), autocomplete: 'off' });
+  input.classList.add('spacer');
+  const list = h('div', { class: 'list field' }, e.aliases.map((a) => h('div', { class: 'li' }, h('span', { class: 'main' }, h('span', { class: 'codetag name', text: a.code })),
+    h('button', { class: 'small ghost danger', text: t('remove'), onclick: async () => {
+      try { await api('DELETE', `/api/entries/${e.id}/aliases/${encodeURIComponent(a.code)}`); closeDialog(); route(); } catch (err) { fail(err); }
+    } }))));
+  const add = async (c) => {
+    c = (c || input.value).trim();
+    if (!c) return;
+    try {
+      if (!e.code) await api('PATCH', '/api/entries/' + e.id, { code: c });
+      else await api('POST', `/api/entries/${e.id}/aliases`, { code: c });
+      closeDialog(); toast(t('saved')); route();
+    } catch (err) { fail(err); }
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+  openDialog(e.code ? t('aliases') : t('code'), h('div', {}, h('div', { class: 'row' }, input, h('button', { class: 'small primary', text: t('save'), onclick: () => add() }), scanButton(add)), e.aliases.length ? list : null));
+  setTimeout(() => input.focus(), 50);
+}
+
+// ---------- labels
+function labelDialog(e) {
+  if (!e.code) {
+    openDialog(t('label'), h('div', {}, h('p', { class: 'muted', text: t('noCode') }), h('div', { class: 'row' },
+      h('button', { class: 'primary small', text: t('giveCode') + ' (' + t('autoCode') + ')', onclick: async () => {
+        try { const x = await api('PATCH', '/api/entries/' + e.id, { auto_code: true }); e.code = x.code; labelDialog(e); route(); } catch (err) { fail(err); }
+      } }),
+      h('button', { class: 'small', text: t('code') + ' …', onclick: () => aliasDialog(e) }))));
+    return;
+  }
+  const inQ = queue.get().includes(e.id);
+  const qBtn = h('button', { class: 'small', text: inQ ? t('inQueue') : t('toQueue'), disabled: inQ, onclick: () => { queue.add(e.id); qBtn.textContent = t('inQueue'); qBtn.disabled = true; } });
+  openDialog(t('label') + ' ' + e.code, h('div', { class: 'labels' },
+    h('img', { class: 'labelimg', src: `/labels/${e.id}.png?v=${Date.now()}`, alt: e.code }),
+    h('div', { class: 'row' }, h('a', { class: 'btn small primary', href: `/labels/${e.id}.png?download=1`, download: true, text: t('png') }),
+      h('a', { class: 'btn small', href: `/labels/${e.id}.lbx`, download: true, text: t('lbx') }), qBtn),
+    h('p', { class: 'meta', text: t('labelHint') })));
+}
+
+async function labelsView() {
+  const ids = queue.get();
+  const rows = h('div', { class: 'labels panel-body' });
+  const valid = [];
+  for (const id of ids) {
+    let e;
+    try { e = await api('GET', '/api/entries/' + id); } catch (_) { queue.remove(id); continue; }
+    if (!e.code) continue;
+    valid.push(id);
+    rows.append(h('div', { class: 'lrow' }, h('img', { class: 'labelimg', src: `/labels/${id}.png`, alt: e.code }),
+      h('a', { href: '#/e/' + id, text: e.name }), h('span', { class: 'spacer' }),
+      h('a', { class: 'btn small ghost', href: `/labels/${id}.png?download=1`, download: true, text: 'PNG' }),
+      h('button', { class: 'small ghost', text: t('remove'), onclick: () => { queue.remove(id); route(); } })));
+  }
+  if (!valid.length) rows.append(h('p', { class: 'muted', text: t('queueEmpty') }));
+  const foot = h('div', { class: 'panel-foot' },
+    h('span', { class: 'meta spacer', text: t('labelHint') }),
+    valid.length ? h('button', { class: 'small ghost', text: t('clear'), onclick: () => { queue.set([]); route(); } }) : null,
+    valid.length ? h('a', { class: 'btn primary', href: '/labels.lbx?ids=' + valid.join(','), download: true, text: t('allLbx') }) : null);
+  render(panel(t('labels'), rows, foot));
+}
+
+// ---------- unknown code (from a scanned QR / typed /c/<code>)
+async function codeView(code) {
+  try { const r = await api('GET', '/api/code/' + encodeURIComponent(code)); location.replace('#/e/' + r.id); return; } catch (_) { /* unknown */ }
+  const body = h('div', { class: 'panel-body' }, h('p', {}, h('span', { class: 'codetag', text: code }), ' ' + t('unknownText')),
+    h('div', { class: 'row field' },
+      h('a', { class: 'btn primary', href: '#/new/box?code=' + encodeURIComponent(code), text: t('newBoxCode') }),
+      h('button', { text: t('assignCode'), onclick: async () => {
+        const to = await pickLocation(t('assignCode'), {});
+        if (!to) return;
+        try {
+          const e = await api('GET', '/api/entries/' + to.id);
+          if (!e.code) await api('PATCH', '/api/entries/' + to.id, { code });
+          else await api('POST', `/api/entries/${to.id}/aliases`, { code });
+          location.hash = '#/e/' + to.id;
+        } catch (err) { fail(err); }
+      } })));
+  render(panel(t('unknownCode'), body));
+}
+
+// ---------- create / edit form
+let vocab = null;
+async function getVocab() { if (!vocab) vocab = await api('GET', '/api/vocab'); return vocab; }
+
+async function formView(o) {
+  const editing = !!o.id;
+  const e = editing ? await api('GET', '/api/entries/' + o.id) : { kind: o.kind, name: '', code: o.code || '', category: '', tags: [], quantity: null, unit: '', props: [], notes: '', description: '', path: [] };
+  if (!KIND[e.kind]) throw new Error('unknown kind');
+  const voc = await getVocab();
+  let parent = null; // {id, name, path}
+  if (!editing && o.parent) {
+    const p = await api('GET', '/api/entries/' + o.parent);
+    parent = { id: p.id, label: pathText(p.path.concat([{ name: p.name }])) };
+  }
+  const isLoc = e.kind === 'site' || e.kind === 'place' || e.kind === 'box';
+  const f = {};
+  const field = (labelText, input, extra) => {
+    if (!input.getAttribute('aria-label')) input.setAttribute('aria-label', labelText);
+    return h('div', { class: 'field' }, h('label', { text: labelText }), input, extra || null);
+  };
+  f.name = h('input', { value: e.name, autocomplete: 'off', required: true, maxlength: '200' });
+  const catList = h('datalist', { id: 'cats' }, voc.categories.map((c) => h('option', { value: c })));
+  f.category = h('input', { value: e.category, list: 'cats', autocomplete: 'off' });
+  const tagList = h('datalist', { id: 'tagl' }, voc.tags.map((c) => h('option', { value: c })));
+  f.tags = h('input', { value: e.tags.join(', '), list: 'tagl', autocomplete: 'off' });
+  f.code = h('input', { value: e.code || '', autocomplete: 'off', maxlength: '40', placeholder: e.kind === 'box' && !editing ? t('autoCode') : '' });
+  f.counted = h('input', { type: 'checkbox', checked: e.quantity !== null && e.quantity !== undefined });
+  f.quantity = h('input', { type: 'number', min: '0', inputmode: 'numeric', value: e.quantity ?? 1 });
+  f.unit = h('input', { value: e.unit || '', placeholder: DE ? 'Stk., m …' : 'pcs, m …', maxlength: '20' });
+  f.description = h('textarea', { rows: '2' }); f.description.value = e.description || '';
+  f.notes = h('textarea', { rows: '2' }); f.notes.value = e.notes || '';
+  f.kind = h('select', {}, ['place', 'box', 'item'].map((k) => h('option', { value: k, text: t(k), selected: k === e.kind })));
+
+  const qtyFields = h('div', { class: 'qtyrow' }, field(t('quantity'), f.quantity), field(t('unit'), f.unit));
+  const qtyBox = h('div', {}, h('label', { class: 'check' }, f.counted, t('counted')), qtyFields);
+  const syncQty = () => { qtyFields.hidden = !f.counted.checked; };
+  f.counted.addEventListener('change', syncQty);
+  syncQty();
+
+  const props = h('div', { class: 'props' });
+  const addProp = (k, v) => {
+    const row = h('div', { class: 'prop' }, h('input', { value: k || '', placeholder: t('key') }), h('input', { value: v || '', placeholder: t('value') }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
+    props.append(row);
+  };
+  e.props.forEach((p) => addProp(p.k, p.v));
+
+  // photos picked before saving: previews now, upload after the entry exists
+  const pending = [];
+  const previews = h('div', { class: 'photos' });
+  const camera = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => {
+    for (const file of camera.files) { pending.push(file); previews.append(h('img', { src: URL.createObjectURL(file), alt: '' })); }
+    camera.value = '';
+  } });
+
+  // parent + suggestions
+  const parentText = h('span', { class: 'p' });
+  const showParent = () => { parentText.textContent = parent ? parent.label : t('noParent'); parentText.classList.toggle('muted', !parent); };
+  showParent();
+  const choose = async () => {
+    const x = await pickLocation(t('where'), { kindOK: (l) => e.kind !== 'place' || l.kind === 'site' || l.kind === 'place' });
+    if (x) { const p = await api('GET', '/api/entries/' + x.id); parent = { id: p.id, label: pathText(p.path.concat([{ name: p.name }])) }; showParent(); }
+  };
+  const sugBox = h('div', { class: 'suggest' });
+  let sugTimer = 0;
+  const loadSug = () => {
+    clearTimeout(sugTimer);
+    sugTimer = setTimeout(async () => {
+      if (e.kind !== 'item' || editing) return;
+      const name = f.name.value.trim();
+      if (name.length < 3 && !f.category.value.trim()) { sugBox.replaceChildren(); return; }
+      try {
+        const qs = new URLSearchParams({ name, category: f.category.value.trim(), tags: f.tags.value });
+        const sg = await api('GET', '/api/suggest?' + qs);
+        sugBox.replaceChildren();
+        if (!sg.length) return;
+        sugBox.append(h('span', { class: 'meta', text: t('suggestions') }));
+        for (const s of sg.slice(0, 4)) {
+          const label = pathText((s.path || []).concat([{ name: s.name }]));
+          sugBox.append(h('button', { type: 'button', class: 'small', onclick: () => { parent = { id: s.id, label }; showParent(); } },
+            h('span', {}, h('span', { text: label + (s.code ? ' (' + s.code + ')' : '') }), h('br'), h('span', { class: 'why', text: s.similar.join(', ') }))));
+        }
+      } catch (_) { /* suggestions are optional */ }
+    }, 400);
+  };
+  for (const k of ['name', 'category', 'tags']) f[k].addEventListener('input', loadSug);
+
+  const form = h('div', { class: 'panel-body form' });
+  if (!editing) {
+    form.append(h('div', { class: 'photopick filepick' }, h('label', { class: 'btn' }, t('photo'), camera), previews));
+  }
+  form.append(field(t('name'), f.name));
+  if (!editing && e.kind !== 'site') {
+    form.append(h('div', { class: 'field' }, h('label', { text: t('where') }), h('div', { class: 'parentbox' }, parentText, h('button', { type: 'button', class: 'small', text: t('choose'), onclick: choose })), sugBox));
+  }
+  if (editing && e.kind !== 'site') form.append(field(t('changeKind'), f.kind));
+  if (e.kind !== 'site') form.append(field(e.kind === 'box' ? t('ownCode') : t('codeOpt'), f.code));
+  if (isLoc) form.append(field(t('description'), f.description));
+  if (e.kind === 'item' || e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
+  if (e.kind === 'item') form.append(h('div', { class: 'field' }, qtyBox));
+  if (e.kind === 'item') form.append(h('div', { class: 'field' }, h('label', { text: t('props') }), props, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => addProp() })));
+  if (e.kind === 'item') form.append(field(t('descItem'), f.description));
+  form.append(field(t('notes'), f.notes));
+
+  const collect = () => {
+    const body = { name: f.name.value, description: f.description.value, notes: f.notes.value, code: f.code.value.trim() };
+    if (e.kind === 'item' || e.kind === 'box') {
+      body.category = f.category.value;
+      body.tags = f.tags.value.split(',').map((x) => x.trim()).filter(Boolean);
+    }
+    if (e.kind === 'item') {
+      body.props = Array.from(props.children).map((r) => { const [k, v] = r.querySelectorAll('input'); return { k: k.value, v: v.value }; }).filter((p) => p.k || p.v);
+      if (f.counted.checked) body.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
+      body.unit = f.counted.checked ? f.unit.value : '';
+    }
+    return body;
+  };
+  const save = async (again) => {
+    const body = collect();
+    if (!body.name.trim()) { f.name.focus(); return; }
+    try {
+      let id;
+      if (editing) {
+        const patch = Object.assign({}, body);
+        if (e.kind === 'item' && !f.counted.checked) { patch.counted = false; delete patch.quantity; }
+        if (e.kind !== 'site') patch.kind = f.kind.value;
+        if (e.kind === 'site') delete patch.code;
+        const x = await api('PATCH', '/api/entries/' + e.id, patch);
+        id = x.id;
+      } else {
+        if (e.kind !== 'site' && !parent) { toast(t('noParent'), true); return; }
+        const nb = Object.assign({ kind: e.kind, parent_id: parent ? parent.id : null }, body);
+        if (!nb.code) delete nb.code;
+        const x = await api('POST', '/api/entries', nb);
+        id = x.id;
+        if (pending.length) await uploadPhotos(id, pending, null);
+      }
+      vocab = null;
+      toast(t('saved'));
+      if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}&t=${Date.now()}`; return; }
+      location.hash = '#/e/' + id;
+    } catch (err) { fail(err); }
+  };
+  const foot = h('div', { class: 'panel-foot' },
+    h('button', { class: 'ghost', text: t('cancel'), onclick: () => history.back() }),
+    !editing && e.kind !== 'site' ? h('button', { text: t('saveMore'), onclick: () => save(true) }) : null,
+    h('button', { class: 'primary', text: t('save'), onclick: () => save(false) }));
+  const head = h('div', { class: 'panel-head' }, h('h3', { text: (editing ? t('editOf') + e.name : t('newOf') + t(e.kind)) }));
+  render(h('section', { class: 'panel' }, head, form, foot));
+  form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'file') { ev.preventDefault(); save(false); } });
+  if (!editing) setTimeout(() => f.name.focus(), 50);
+  loadSug();
+}
+
+// ---------- settings
+async function settingsView() {
+  const [me, clients] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/clients')]);
+  const url = me.public_url + '/mcp';
+  const urlCode = h('code', { text: url });
+  const mcp = panel(t('mcp'), h('div', { class: 'panel-body' },
+    h('div', { class: 'mcpurl' }, urlCode, h('button', { class: 'small', text: t('copy'), onclick: () => navigator.clipboard.writeText(url).then(() => toast(t('copied'))) })),
+    h('p', { class: 'muted', text: t('mcpText').replace('<URL>', url) }),
+    h('h3', { class: 'field', text: t('clients') }),
+    clients.length ? h('div', { class: 'list' }, clients.map((c) => h('div', { class: 'li' },
+      h('span', { class: 'main' }, h('span', { class: 'name', text: c.name }), h('span', { class: 'sub', text: `${c.tokens} tokens · ${t('lastUsed')} ${c.last_used ? ago(c.last_used) : '–'}` })),
+      h('button', { class: 'small ghost danger', text: t('revoke'), onclick: async () => {
+        if (!confirm(t('revoke') + ': ' + c.name + '?')) return;
+        try { await api('DELETE', '/api/clients/' + encodeURIComponent(c.client_id)); route(); } catch (err) { fail(err); }
+      } })))) : h('p', { class: 'muted', text: t('noClients') })));
+  const backup = panel(t('backup'), h('div', { class: 'panel-body' },
+    h('a', { class: 'btn', href: '/api/export', download: true, text: t('exportJson') }), h('p', { class: 'meta', text: t('exportHint') })));
+  const about = h('p', { class: 'empty', 'data-bg': true, text: `${me.title} · ${t('version')} ${me.version}${me.user ? ' · ' + me.user : ''}` });
+  render(mcp, backup, about);
+}
+
+// ---------- start
+function start() {
+  $('nav-settings').textContent = t('settings');
+  $('dlg-close').textContent = t('close');
+  $('dlg-close').addEventListener('click', closeDialog);
+  document.documentElement.lang = DE ? 'de' : 'en';
+  updateNav();
+  setupSearch();
+  window.addEventListener('hashchange', route);
+  route();
+}
+start();

@@ -1,0 +1,1037 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// Prop is one free property ("Länge" = "2 m"). A list keeps the user's order.
+type Prop struct {
+	K string `json:"k"`
+	V string `json:"v"`
+}
+
+// Entry is a site, place, box or item.
+type Entry struct {
+	ID          int64    `json:"id"`
+	Kind        string   `json:"kind"`
+	ParentID    *int64   `json:"parent_id"`
+	Name        string   `json:"name"`
+	Code        string   `json:"code,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Category    string   `json:"category,omitempty"`
+	Tags        []string `json:"tags"`
+	Quantity    *int64   `json:"quantity"` // nil = a single thing, not counted
+	Unit        string   `json:"unit,omitempty"`
+	Props       []Prop   `json:"props"`
+	Notes       string   `json:"notes,omitempty"`
+	Created     int64    `json:"created"`
+	Updated     int64    `json:"updated"`
+}
+
+// PathPart is one step of an entry's location.
+type PathPart struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Code string `json:"code,omitempty"`
+}
+
+// Summary is an entry as shown in lists.
+type Summary struct {
+	ID       int64      `json:"id"`
+	Kind     string     `json:"kind"`
+	Name     string     `json:"name"`
+	Code     string     `json:"code,omitempty"`
+	Category string     `json:"category,omitempty"`
+	Quantity *int64     `json:"quantity"`
+	Unit     string     `json:"unit,omitempty"`
+	Children int        `json:"children"`
+	Thumb    string     `json:"thumb,omitempty"` // file of the first photo's thumbnail
+	Path     []PathPart `json:"path,omitempty"`  // ancestors, top first (not including the entry)
+}
+
+// Alias is an extra code (e.g. an existing barcode) that points to an entry.
+type Alias struct {
+	Code    string `json:"code"`
+	Created int64  `json:"created"`
+}
+
+// Photo of an entry.
+type Photo struct {
+	ID     int64  `json:"id"`
+	File   string `json:"file"`
+	Thumb  string `json:"thumb"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// Event is a history line.
+type Event struct {
+	ID        int64  `json:"id"`
+	EntryID   int64  `json:"entry_id"`
+	EntryName string `json:"entry_name"`
+	At        int64  `json:"at"`
+	Action    string `json:"action"` // created, edited, moved, quantity, deleted, photo, code
+	Detail    string `json:"detail,omitempty"`
+	Actor     string `json:"actor,omitempty"`
+}
+
+// Full is an entry with everything around it.
+type Full struct {
+	Entry
+	Path     []PathPart `json:"path"`
+	Children []Summary  `json:"children"`
+	Photos   []Photo    `json:"photos"`
+	Aliases  []Alias    `json:"aliases"`
+	History  []Event    `json:"history"`
+}
+
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated`
+
+func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
+	var e Entry
+	var parent, qty sql.NullInt64
+	var code sql.NullString
+	var tags, props string
+	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
+		&e.Notes, &e.Created, &e.Updated)
+	if err != nil {
+		return e, err
+	}
+	if parent.Valid {
+		p := parent.Int64
+		e.ParentID = &p
+	}
+	if qty.Valid {
+		q := qty.Int64
+		e.Quantity = &q
+	}
+	e.Code = code.String
+	_ = json.Unmarshal([]byte(tags), &e.Tags)
+	_ = json.Unmarshal([]byte(props), &e.Props)
+	if e.Tags == nil {
+		e.Tags = []string{}
+	}
+	if e.Props == nil {
+		e.Props = []Prop{}
+	}
+	return e, nil
+}
+
+func getEntry(q queryer, id int64) (Entry, error) {
+	e, err := scanEntry(q.QueryRow(`SELECT `+entryCols+` FROM entries WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, ErrNotFound
+	}
+	return e, err
+}
+
+// Get returns one entry.
+func (s *Store) Get(id int64) (Entry, error) { return getEntry(s.db, id) }
+
+// CleanTags trims, drops empties and duplicates (case-insensitive), keeps order.
+func CleanTags(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, t := range in {
+		t = strings.Join(strings.Fields(strings.TrimPrefix(strings.TrimSpace(t), "#")), " ")
+		if t == "" || utf8.RuneCountInString(t) > 40 {
+			continue
+		}
+		k := strings.ToLower(t)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, t)
+		}
+	}
+	if len(out) > 30 {
+		out = out[:30]
+	}
+	return out
+}
+
+func cleanProps(in []Prop) []Prop {
+	out := []Prop{}
+	for _, p := range in {
+		p.K, p.V = strings.TrimSpace(p.K), strings.TrimSpace(p.V)
+		if p.K == "" && p.V == "" {
+			continue
+		}
+		if utf8.RuneCountInString(p.K) > 60 || utf8.RuneCountInString(p.V) > 500 {
+			continue
+		}
+		out = append(out, p)
+	}
+	if len(out) > 50 {
+		out = out[:50]
+	}
+	return out
+}
+
+func limitText(field, s string, max int) error {
+	if utf8.RuneCountInString(s) > max {
+		return userErr("%s is longer than %d characters", field, max)
+	}
+	return nil
+}
+
+func (e *Entry) clean() error {
+	e.Name = strings.TrimSpace(e.Name)
+	e.Description = strings.TrimSpace(e.Description)
+	e.Category = strings.Join(strings.Fields(e.Category), " ")
+	e.Unit = strings.TrimSpace(e.Unit)
+	e.Notes = strings.TrimSpace(e.Notes)
+	e.Tags = CleanTags(e.Tags)
+	e.Props = cleanProps(e.Props)
+	if e.Name == "" {
+		return userErr("name is empty")
+	}
+	for _, c := range []struct {
+		f, v string
+		max  int
+	}{{"name", e.Name, 200}, {"description", e.Description, 4000}, {"category", e.Category, 80}, {"unit", e.Unit, 20}, {"notes", e.Notes, 10000}} {
+		if err := limitText(c.f, c.v, c.max); err != nil {
+			return err
+		}
+	}
+	if e.Quantity != nil && (*e.Quantity < 0 || *e.Quantity > 1e9) {
+		return userErr("quantity must be between 0 and 1000000000")
+	}
+	if e.Kind == KindSite || e.Kind == KindPlace {
+		e.Quantity, e.Unit = nil, ""
+	}
+	return nil
+}
+
+// checkParent validates where an entry of kind may live.
+func checkParent(q queryer, kind string, parent *int64) error {
+	if kind == KindSite {
+		if parent != nil {
+			return userErr("a site is always at the top")
+		}
+		return nil
+	}
+	if parent == nil {
+		return userErr("everything except a site needs a parent")
+	}
+	p, err := getEntry(q, *parent)
+	if errors.Is(err, ErrNotFound) {
+		return userErr("parent %d does not exist", *parent)
+	}
+	if err != nil {
+		return err
+	}
+	if kind == KindPlace && (p.Kind == KindBox || p.Kind == KindItem) {
+		return userErr("a place cannot be inside a box or an item")
+	}
+	return nil
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func nullInt(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// refreshFTS rewrites the search row of an entry.
+func refreshFTS(q queryer, id int64) error {
+	e, err := getEntry(q, id)
+	if err != nil {
+		return err
+	}
+	codes := []string{e.Code}
+	rows, err := q.Query(`SELECT code FROM aliases WHERE entry_id = ?`, id)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err == nil {
+			codes = append(codes, c)
+		}
+	}
+	rows.Close()
+	props := make([]string, 0, len(e.Props))
+	for _, p := range e.Props {
+		props = append(props, p.K+" "+p.V)
+	}
+	if _, err := q.Exec(`DELETE FROM entries_fts WHERE rowid = ?`, id); err != nil {
+		return err
+	}
+	_, err = q.Exec(`INSERT INTO entries_fts(rowid, name, code, category, tags, description, notes, props) VALUES (?,?,?,?,?,?,?,?)`,
+		id, e.Name, strings.Join(codes, " "), e.Category, strings.Join(e.Tags, " "), e.Description, e.Notes, strings.Join(props, "\n"))
+	return err
+}
+
+func addEvent(q queryer, at int64, id int64, name, action, detail, actor string) error {
+	_, err := q.Exec(`INSERT INTO history(entry_id, entry_name, at, action, detail, actor) VALUES (?,?,?,?,?,?)`,
+		id, name, at, action, detail, actor)
+	return err
+}
+
+// NewEntry is what Create takes. AutoCode gives the entry the next automatic code when Code is empty
+// (boxes get one by default).
+type NewEntry struct {
+	Entry
+	AutoCode *bool `json:"auto_code"`
+}
+
+// Create adds an entry.
+func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
+	e := n.Entry
+	if !ValidKind(e.Kind) {
+		return e, userErr("unknown kind %q (site, place, box, item)", e.Kind)
+	}
+	if err := e.clean(); err != nil {
+		return e, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return e, err
+	}
+	defer tx.Rollback()
+	if err := checkParent(tx, e.Kind, e.ParentID); err != nil {
+		return e, err
+	}
+	auto := e.Kind == KindBox
+	if n.AutoCode != nil {
+		auto = *n.AutoCode
+	}
+	if strings.TrimSpace(e.Code) != "" {
+		if err := ValidateCode(e.Code); err != nil {
+			return e, err
+		}
+		e.Code = strings.Join(strings.Fields(e.Code), " ")
+		if owner, err := codeOwner(tx, NormalizeCode(e.Code)); err != nil {
+			return e, err
+		} else if owner != 0 {
+			return e, userErr("code %q is already used by entry %d", e.Code, owner)
+		}
+	} else if auto {
+		if e.Code, err = s.nextCode(tx); err != nil {
+			return e, err
+		}
+	} else {
+		e.Code = ""
+	}
+	now := s.unix()
+	e.Created, e.Updated = now, now
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), e.Description, e.Category,
+		jsonText(e.Tags), nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, now, now)
+	if err != nil {
+		return e, err
+	}
+	e.ID, _ = res.LastInsertId()
+	if err := refreshFTS(tx, e.ID); err != nil {
+		return e, err
+	}
+	detail := ""
+	if e.ParentID != nil {
+		detail = "in " + describe(tx, *e.ParentID)
+	}
+	if err := addEvent(tx, now, e.ID, e.Name, "created", detail, actor); err != nil {
+		return e, err
+	}
+	return e, tx.Commit()
+}
+
+// describe names an entry for history lines: "Box K3 (W-0003)".
+func describe(q queryer, id int64) string {
+	e, err := getEntry(q, id)
+	if err != nil {
+		return fmt.Sprintf("#%d", id)
+	}
+	if e.Code != "" {
+		return fmt.Sprintf("%s (%s)", e.Name, e.Code)
+	}
+	return e.Name
+}
+
+// Patch changes fields of an entry; nil = keep.
+type Patch struct {
+	Name        *string   `json:"name"`
+	Code        *string   `json:"code"` // "" removes the code
+	Description *string   `json:"description"`
+	Category    *string   `json:"category"`
+	Tags        *[]string `json:"tags"`
+	Quantity    *int64    `json:"quantity"`
+	Counted     *bool     `json:"counted"` // false = not counted (quantity becomes null)
+	Unit        *string   `json:"unit"`
+	Props       *[]Prop   `json:"props"`
+	Notes       *string   `json:"notes"`
+	Kind        *string   `json:"kind"`      // box <-> item <-> place (not to/from site)
+	AutoCode    bool      `json:"auto_code"` // give it the next automatic code (when it has none)
+}
+
+// Update applies a patch.
+func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer tx.Rollback()
+	e, err := getEntry(tx, id)
+	if err != nil {
+		return e, err
+	}
+	old := e
+	var changed []string
+	set := func(name string, dst *string, v *string) {
+		if v != nil && strings.TrimSpace(*v) != *dst {
+			*dst = *v
+			changed = append(changed, name)
+		}
+	}
+	set("name", &e.Name, p.Name)
+	set("description", &e.Description, p.Description)
+	set("category", &e.Category, p.Category)
+	set("unit", &e.Unit, p.Unit)
+	set("notes", &e.Notes, p.Notes)
+	if p.Tags != nil {
+		e.Tags = *p.Tags
+		changed = append(changed, "tags")
+	}
+	if p.Props != nil {
+		e.Props = *p.Props
+		changed = append(changed, "properties")
+	}
+	if p.Counted != nil && !*p.Counted {
+		if e.Quantity != nil {
+			changed = append(changed, "quantity")
+		}
+		e.Quantity = nil
+	} else if p.Quantity != nil && (e.Quantity == nil || *e.Quantity != *p.Quantity) {
+		q := *p.Quantity
+		e.Quantity = &q
+		changed = append(changed, "quantity")
+	}
+	if p.Kind != nil && *p.Kind != e.Kind {
+		if !ValidKind(*p.Kind) || *p.Kind == KindSite || e.Kind == KindSite {
+			return e, userErr("kind can only change between place, box and item")
+		}
+		if *p.Kind == KindPlace {
+			if err := checkParent(tx, KindPlace, e.ParentID); err != nil {
+				return e, err
+			}
+		}
+		e.Kind = *p.Kind
+		changed = append(changed, "kind")
+	}
+	if err := e.clean(); err != nil {
+		return e, err
+	}
+	if p.AutoCode && e.Code == "" && p.Code == nil {
+		c, err := s.nextCode(tx)
+		if err != nil {
+			return e, err
+		}
+		e.Code = c
+		changed = append(changed, "code")
+	}
+	if p.Code != nil {
+		c := strings.Join(strings.Fields(*p.Code), " ")
+		if NormalizeCode(c) != NormalizeCode(e.Code) || c != e.Code {
+			if c != "" {
+				if err := ValidateCode(c); err != nil {
+					return e, err
+				}
+				if owner, err := codeOwner(tx, NormalizeCode(c)); err != nil {
+					return e, err
+				} else if owner != 0 && owner != id {
+					return e, userErr("code %q is already used by entry %d", c, owner)
+				}
+				// the new main code may have been an alias of this entry
+				if _, err := tx.Exec(`DELETE FROM aliases WHERE code_norm = ? AND entry_id = ?`, NormalizeCode(c), id); err != nil {
+					return e, err
+				}
+			}
+			e.Code = c
+			changed = append(changed, "code")
+		}
+	}
+	if len(changed) == 0 {
+		return e, nil
+	}
+	e.Updated = s.unix()
+	_, err = tx.Exec(`UPDATE entries SET kind=?, name=?, code=?, code_norm=?, description=?, category=?, tags=?, quantity=?, unit=?, props=?, notes=?, updated=? WHERE id=?`,
+		e.Kind, e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), e.Description, e.Category, jsonText(e.Tags),
+		nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, e.Updated, id)
+	if err != nil {
+		return e, err
+	}
+	if err := refreshFTS(tx, id); err != nil {
+		return e, err
+	}
+	detail := strings.Join(changed, ", ")
+	action := "edited"
+	if len(changed) == 1 && changed[0] == "quantity" {
+		action = "quantity"
+		detail = fmt.Sprintf("%s → %s", qtyText(old.Quantity), qtyText(e.Quantity))
+	}
+	if old.Name != e.Name {
+		detail += fmt.Sprintf(" (was %q)", old.Name)
+	}
+	if err := addEvent(tx, e.Updated, id, e.Name, action, detail, actor); err != nil {
+		return e, err
+	}
+	return e, tx.Commit()
+}
+
+func qtyText(q *int64) string {
+	if q == nil {
+		return "not counted"
+	}
+	return fmt.Sprint(*q)
+}
+
+// AdjustQuantity adds delta to a counted entry's quantity (never below 0).
+func (s *Store) AdjustQuantity(id, delta int64, actor string) (Entry, error) {
+	e, err := s.Get(id)
+	if err != nil {
+		return e, err
+	}
+	q := int64(0)
+	if e.Quantity != nil {
+		q = *e.Quantity
+	} else if delta < 0 {
+		return e, userErr("%q is not counted", e.Name)
+	} else {
+		q = 1
+	}
+	q += delta
+	if q < 0 {
+		q = 0
+	}
+	return s.Update(id, Patch{Quantity: &q}, actor)
+}
+
+// isAncestor reports whether anc is id itself or one of its ancestors.
+func isAncestor(q queryer, anc, id int64) (bool, error) {
+	cur := id
+	for i := 0; i < 1000; i++ {
+		if cur == anc {
+			return true, nil
+		}
+		var p sql.NullInt64
+		if err := q.QueryRow(`SELECT parent_id FROM entries WHERE id = ?`, cur).Scan(&p); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		if !p.Valid {
+			return false, nil
+		}
+		cur = p.Int64
+	}
+	return false, errors.New("tree too deep or cyclic")
+}
+
+// Move puts an entry (with everything inside it) into another parent.
+func (s *Store) Move(id, to int64, actor string) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer tx.Rollback()
+	e, err := getEntry(tx, id)
+	if err != nil {
+		return e, err
+	}
+	if e.Kind == KindSite {
+		return e, userErr("a site cannot be moved")
+	}
+	if e.ParentID != nil && *e.ParentID == to {
+		return e, nil
+	}
+	if err := checkParent(tx, e.Kind, &to); err != nil {
+		return e, err
+	}
+	if cyc, err := isAncestor(tx, id, to); err != nil {
+		return e, err
+	} else if cyc {
+		return e, userErr("cannot move %q into itself", e.Name)
+	}
+	from := ""
+	if e.ParentID != nil {
+		from = describe(tx, *e.ParentID)
+	}
+	e.ParentID = &to
+	e.Updated = s.unix()
+	if _, err := tx.Exec(`UPDATE entries SET parent_id = ?, updated = ? WHERE id = ?`, to, e.Updated, id); err != nil {
+		return e, err
+	}
+	if err := addEvent(tx, e.Updated, id, e.Name, "moved", from+" → "+describe(tx, to), actor); err != nil {
+		return e, err
+	}
+	return e, tx.Commit()
+}
+
+// Delete removes an entry without children. It returns the photo files to delete.
+func (s *Store) Delete(id int64, actor string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	e, err := getEntry(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM entries WHERE parent_id = ?`, id).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return nil, userErr("%q still contains %d entries – move or delete them first", e.Name, n)
+	}
+	var files []string
+	rows, err := tx.Query(`SELECT file FROM photos WHERE entry_id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var f string
+		if rows.Scan(&f) == nil {
+			files = append(files, f)
+		}
+	}
+	rows.Close()
+	for _, q := range []string{`DELETE FROM photos WHERE entry_id = ?`, `DELETE FROM aliases WHERE entry_id = ?`,
+		`DELETE FROM entries_fts WHERE rowid = ?`, `DELETE FROM entries WHERE id = ?`} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return nil, err
+		}
+	}
+	detail := ""
+	if e.ParentID != nil {
+		detail = "from " + describe(tx, *e.ParentID)
+	}
+	if err := addEvent(tx, s.unix(), id, e.Name, "deleted", detail, actor); err != nil {
+		return nil, err
+	}
+	return files, tx.Commit()
+}
+
+// tree is a snapshot of every entry's place in the tree, for paths.
+type tree map[int64]struct {
+	parent sql.NullInt64
+	part   PathPart
+}
+
+func loadTree(q queryer) (tree, error) {
+	rows, err := q.Query(`SELECT id, parent_id, name, kind, code FROM entries`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	t := tree{}
+	for rows.Next() {
+		var id int64
+		var p sql.NullInt64
+		var pp PathPart
+		var code sql.NullString
+		if err := rows.Scan(&id, &p, &pp.Name, &pp.Kind, &code); err != nil {
+			return nil, err
+		}
+		pp.ID, pp.Code = id, code.String
+		t[id] = struct {
+			parent sql.NullInt64
+			part   PathPart
+		}{p, pp}
+	}
+	return t, rows.Err()
+}
+
+// path returns the ancestors of id, top first.
+func (t tree) path(id int64) []PathPart {
+	var out []PathPart
+	n, ok := t[id]
+	for i := 0; ok && n.parent.Valid && i < 1000; i++ {
+		n, ok = t[n.parent.Int64]
+		if ok {
+			out = append(out, n.part)
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	if out == nil {
+		out = []PathPart{}
+	}
+	return out
+}
+
+// Path returns the ancestors of an entry, top first.
+func (s *Store) Path(id int64) ([]PathPart, error) {
+	t, err := loadTree(s.db)
+	if err != nil {
+		return nil, err
+	}
+	return t.path(id), nil
+}
+
+const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit,
+	(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id),
+	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), '')`
+
+func scanSummary(sc interface{ Scan(...any) error }) (Summary, error) {
+	var x Summary
+	var qty sql.NullInt64
+	err := sc.Scan(&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Children, &x.Thumb)
+	if qty.Valid {
+		q := qty.Int64
+		x.Quantity = &q
+	}
+	if x.Thumb != "" {
+		x.Thumb = thumbName(x.Thumb)
+	}
+	return x, err
+}
+
+var kindOrder = map[string]int{KindSite: 0, KindPlace: 1, KindBox: 2, KindItem: 3}
+
+// Children lists the entries directly inside parent (nil = the sites).
+func (s *Store) Children(parent *int64) ([]Summary, error) {
+	var rows *sql.Rows
+	var err error
+	if parent == nil {
+		rows, err = s.db.Query(`SELECT ` + summaryCols + ` FROM entries e WHERE e.parent_id IS NULL`)
+	} else {
+		rows, err = s.db.Query(`SELECT `+summaryCols+` FROM entries e WHERE e.parent_id = ?`, *parent)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Summary{}
+	for rows.Next() {
+		x, err := scanSummary(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if kindOrder[out[i].Kind] != kindOrder[out[j].Kind] {
+			return kindOrder[out[i].Kind] < kindOrder[out[j].Kind]
+		}
+		return naturalLess(out[i].Name, out[j].Name)
+	})
+	return out, rows.Err()
+}
+
+// naturalLess compares names case-insensitively with numbers by value ("Regal 2" < "Regal 10").
+func naturalLess(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	for a != "" && b != "" {
+		da, db := leadingDigits(a), leadingDigits(b)
+		if da != "" && db != "" {
+			na, nb := strings.TrimLeft(da, "0"), strings.TrimLeft(db, "0")
+			if len(na) != len(nb) {
+				return len(na) < len(nb)
+			}
+			if na != nb {
+				return na < nb
+			}
+			a, b = a[len(da):], b[len(db):]
+			continue
+		}
+		ra, sa := utf8.DecodeRuneInString(a)
+		rb, sb := utf8.DecodeRuneInString(b)
+		if ra != rb {
+			return ra < rb
+		}
+		a, b = a[sa:], b[sb:]
+	}
+	return len(a) < len(b)
+}
+
+func leadingDigits(s string) string {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return s[:i]
+}
+
+// GetFull returns an entry with path, children, photos, aliases and recent history.
+func (s *Store) GetFull(id int64) (Full, error) {
+	var f Full
+	e, err := s.Get(id)
+	if err != nil {
+		return f, err
+	}
+	f.Entry = e
+	if f.Path, err = s.Path(id); err != nil {
+		return f, err
+	}
+	if f.Children, err = s.Children(&id); err != nil {
+		return f, err
+	}
+	if f.Photos, err = s.Photos(id); err != nil {
+		return f, err
+	}
+	if f.Aliases, err = s.Aliases(id); err != nil {
+		return f, err
+	}
+	if f.History, err = s.History(id, 30); err != nil {
+		return f, err
+	}
+	return f, nil
+}
+
+// History of one entry (newest first); id 0 = all entries.
+func (s *Store) History(id int64, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if id == 0 {
+		rows, err = s.db.Query(`SELECT id, entry_id, entry_name, at, action, detail, actor FROM history ORDER BY at DESC, id DESC LIMIT ?`, limit)
+	} else {
+		rows, err = s.db.Query(`SELECT id, entry_id, entry_name, at, action, detail, actor FROM history WHERE entry_id = ? ORDER BY at DESC, id DESC LIMIT ?`, id, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var ev Event
+		if err := rows.Scan(&ev.ID, &ev.EntryID, &ev.EntryName, &ev.At, &ev.Action, &ev.Detail, &ev.Actor); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+// Aliases of an entry.
+func (s *Store) Aliases(id int64) ([]Alias, error) {
+	rows, err := s.db.Query(`SELECT code, created FROM aliases WHERE entry_id = ? ORDER BY created`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Alias{}
+	for rows.Next() {
+		var a Alias
+		if err := rows.Scan(&a.Code, &a.Created); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// AddAlias links an extra code (e.g. a scanned barcode) to an entry.
+func (s *Store) AddAlias(id int64, code, actor string) error {
+	code = strings.Join(strings.Fields(code), " ")
+	if err := ValidateCode(code); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	e, err := getEntry(tx, id)
+	if err != nil {
+		return err
+	}
+	if owner, err := codeOwner(tx, NormalizeCode(code)); err != nil {
+		return err
+	} else if owner == id {
+		return nil
+	} else if owner != 0 {
+		return userErr("code %q is already used by entry %d", code, owner)
+	}
+	now := s.unix()
+	if _, err := tx.Exec(`INSERT INTO aliases(code_norm, code, entry_id, created) VALUES (?,?,?,?)`, NormalizeCode(code), code, id, now); err != nil {
+		return err
+	}
+	if err := refreshFTS(tx, id); err != nil {
+		return err
+	}
+	if err := addEvent(tx, now, id, e.Name, "code", "alias "+code+" added", actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RemoveAlias unlinks an extra code.
+func (s *Store) RemoveAlias(id int64, code, actor string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	e, err := getEntry(tx, id)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM aliases WHERE code_norm = ? AND entry_id = ?`, NormalizeCode(code), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if err := refreshFTS(tx, id); err != nil {
+		return err
+	}
+	if err := addEvent(tx, s.unix(), id, e.Name, "code", "alias "+code+" removed", actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ByCode finds the entry with a code or alias.
+func (s *Store) ByCode(code string) (int64, error) {
+	id, err := codeOwner(s.db, NormalizeCode(code))
+	if err != nil {
+		return 0, err
+	}
+	if id == 0 {
+		return 0, ErrNotFound
+	}
+	return id, nil
+}
+
+// Location is a non-item entry as listed for placement decisions.
+type Location struct {
+	Summary
+	Description string `json:"description,omitempty"`
+	Items       int    `json:"items"` // things directly inside
+}
+
+// Locations lists every site, place and box (optionally below root) with path and description.
+func (s *Store) Locations(root int64) ([]Location, error) {
+	t, err := loadTree(s.db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT ` + summaryCols + `, e.description,
+		(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id AND c.kind = 'item')
+		FROM entries e WHERE e.kind != 'item'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Location{}
+	for rows.Next() {
+		var l Location
+		var qty sql.NullInt64
+		if err := rows.Scan(&l.ID, &l.Kind, &l.Name, &l.Code, &l.Category, &qty, &l.Unit, &l.Children, &l.Thumb, &l.Description, &l.Items); err != nil {
+			return nil, err
+		}
+		if l.Thumb != "" {
+			l.Thumb = thumbName(l.Thumb)
+		}
+		l.Path = t.path(l.ID)
+		if root != 0 && l.ID != root {
+			under := false
+			for _, p := range l.Path {
+				if p.ID == root {
+					under = true
+					break
+				}
+			}
+			if !under {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return pathKey(out[i].Path, out[i].Name) < pathKey(out[j].Path, out[j].Name) })
+	return out, rows.Err()
+}
+
+func pathKey(p []PathPart, name string) string {
+	parts := make([]string, 0, len(p)+1)
+	for _, x := range p {
+		parts = append(parts, strings.ToLower(x.Name))
+	}
+	return strings.Join(append(parts, strings.ToLower(name)), "\x00")
+}
+
+// Stats counts entries per kind.
+func (s *Store) Stats() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT kind, COUNT(*) FROM entries GROUP BY kind`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{KindSite: 0, KindPlace: 0, KindBox: 0, KindItem: 0}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
+// Categories lists the categories in use (most used first).
+func (s *Store) Categories() ([]string, error) {
+	return s.strings(`SELECT category FROM entries WHERE category != '' GROUP BY category ORDER BY COUNT(*) DESC, category LIMIT 200`)
+}
+
+// Tags lists the tags in use (most used first).
+func (s *Store) Tags() ([]string, error) {
+	return s.strings(`SELECT j.value FROM entries, json_each(entries.tags) j GROUP BY lower(j.value) ORDER BY COUNT(*) DESC, j.value LIMIT 300`)
+}
+
+func (s *Store) strings(q string) ([]string, error) {
+	rows, err := s.db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
