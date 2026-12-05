@@ -275,7 +275,7 @@ func TestAPITokens(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(body), &lst)
-	if len(lst.Result.Tools) != 10 {
+	if len(lst.Result.Tools) != 11 {
 		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
 	}
 	for _, tl := range lst.Result.Tools {
@@ -307,6 +307,31 @@ func TestAPITokens(t *testing.T) {
 	}
 	if r, b := do(t, ts, req{path: "/api/connect?from_standard=USB-C&from_side=plug&to_standard=HDMI&to_side=socket", user: me}); r.StatusCode != 200 || !strings.Contains(b, "USB-C to HDMI") {
 		t.Fatal("api connect", b)
+	}
+	// in use + lent: still in the chain, with a hint
+	call(rw, `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"set_in_use","arguments":{"entry":"4","in_use":true,"note":"office monitor"}}}`)
+	_, body = call(ro, `{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"find_connection","arguments":{"from_standard":"USB-C","from_side":"plug","to_standard":"HDMI","to_side":"socket"}}}`)
+	if !strings.Contains(body, "IN USE (office monitor)") {
+		t.Fatal("in-use hint", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"lend","arguments":{"entry":"4","to":"Max"}}}`)
+	if !strings.Contains(body, "read-only") {
+		t.Fatal("lend with read token", body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"lend","arguments":{"entry":"4","to":"Max","due":"2099-01-01"}}}`)
+	if !strings.Contains(body, "loan_id") {
+		t.Fatal("lend", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"list_loans","arguments":{}}}`)
+	if !strings.Contains(body, "Max") || !strings.Contains(body, "2099-01-01") {
+		t.Fatal("list_loans", body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"return_item","arguments":{"entry":"4"}}}`)
+	if !strings.Contains(body, "returned") {
+		t.Fatal("return_item", body)
+	}
+	if r, b := do(t, ts, req{path: "/api/loans", user: me}); r.StatusCode != 200 || strings.TrimSpace(b) != "[]" {
+		t.Fatal("loans after return", b)
 	}
 	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	if !strings.Contains(body, `"actor":"token:agent write"`) {

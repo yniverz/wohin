@@ -371,6 +371,81 @@ func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// ---- in use and loans
+
+func (s *Server) setInUse(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		InUse bool   `json:"in_use"`
+		Note  string `json:"note"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	e, err := s.st.SetInUse(id, body.InUse, body.Note, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, e)
+}
+
+func (s *Server) lend(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body store.LendRequest
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	l, err := s.st.Lend(id, body, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, l)
+}
+
+func (s *Server) returnLoan(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	l, err := s.st.ReturnLoan(id, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, l)
+}
+
+func (s *Server) loans(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.OpenLoans()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) holders(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.Holders()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 // ---- ports: standards, connections, fits
 
 func (s *Server) standards(w http.ResponseWriter, r *http.Request) {

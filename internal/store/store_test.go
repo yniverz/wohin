@@ -331,3 +331,72 @@ func TestPortsAndConnections(t *testing.T) {
 		t.Fatal("normalize")
 	}
 }
+
+func TestInUseAndLoans(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Living room", &home.ID, nil)
+	pi := mk(t, s, KindItem, "Raspberry Pi", &room.ID, nil)
+	aa := mk(t, s, KindItem, "AA batteries", &room.ID, func(e *Entry) { e.Quantity = ptr(8) })
+
+	if e, err := s.SetInUse(pi.ID, true, "home server", "t"); err != nil || !e.InUse || e.UseSince == 0 {
+		t.Fatal(e, err)
+	}
+	if _, err := s.SetInUse(room.ID, true, "", "t"); err == nil {
+		t.Fatal("place set in use")
+	}
+	kids, _ := s.Children(&room.ID)
+	for _, k := range kids {
+		if k.ID == pi.ID && (!k.InUse || k.UseNote != "home server") {
+			t.Fatalf("summary %+v", k)
+		}
+	}
+	// single thing: one loan at a time, no parts
+	l, err := s.Lend(pi.ID, LendRequest{Holder: "Max", Due: "2000-01-01"}, "t")
+	if err != nil || l.Quantity != nil {
+		t.Fatal(l, err)
+	}
+	if _, err := s.Lend(pi.ID, LendRequest{Holder: "Eve"}, "t"); err == nil {
+		t.Fatal("lent twice")
+	}
+	// counted: parts, never more than available
+	four := int64(4)
+	if _, err := s.Lend(aa.ID, LendRequest{Holder: "me", Quantity: &four}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	five := int64(5)
+	if _, err := s.Lend(aa.ID, LendRequest{Holder: "Eve", Quantity: &five}, "t"); err == nil {
+		t.Fatal("lent more than available")
+	}
+	rest, err := s.Lend(aa.ID, LendRequest{Holder: "Eve"}, "t") // the remaining 4
+	if err != nil || *rest.Quantity != 4 {
+		t.Fatal(rest, err)
+	}
+	if _, err := s.Lend(aa.ID, LendRequest{Holder: "Bob", Due: "tomorrow"}, "t"); err == nil {
+		t.Fatal("bad date or nothing left accepted")
+	}
+	open, _ := s.OpenLoans()
+	if len(open) != 3 || open[0].Entry.Name != "Raspberry Pi" || !open[0].Overdue {
+		t.Fatalf("open loans %+v", open)
+	}
+	full, _ := s.GetFull(aa.ID)
+	if len(full.Loans) != 2 {
+		t.Fatalf("entry loans %+v", full.Loans)
+	}
+	sum, _ := s.summaryWithPath(tree{}, aa.ID)
+	if sum.Lent != 8 || sum.LentTo != "me" {
+		t.Fatalf("summary lent %+v", sum)
+	}
+	if _, err := s.ReturnLoan(l.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReturnLoan(l.ID, "t"); err == nil {
+		t.Fatal("returned twice")
+	}
+	if h, _ := s.History(pi.ID, 10); h[0].Action != "returned" {
+		t.Fatalf("history %+v", h)
+	}
+	if hs, _ := s.Holders(); len(hs) != 3 {
+		t.Fatalf("holders %v", hs)
+	}
+}

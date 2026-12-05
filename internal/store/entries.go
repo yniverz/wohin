@@ -31,6 +31,9 @@ type Entry struct {
 	Props       []Prop   `json:"props"`
 	Notes       string   `json:"notes,omitempty"`
 	Ports       []Port   `json:"ports"` // only items; loaded by GetFull/Export, set by Create/Update
+	InUse       bool     `json:"in_use"`
+	UseNote     string   `json:"in_use_note,omitempty"`
+	UseSince    int64    `json:"in_use_since,omitempty"`
 	Created     int64    `json:"created"`
 	Updated     int64    `json:"updated"`
 }
@@ -55,6 +58,12 @@ type Summary struct {
 	Children int        `json:"children"`
 	Thumb    string     `json:"thumb,omitempty"` // file of the first photo's thumbnail
 	Path     []PathPart `json:"path,omitempty"`  // ancestors, top first (not including the entry)
+	InUse    bool       `json:"in_use,omitempty"`
+	UseNote  string     `json:"in_use_note,omitempty"`
+	Lent     int64      `json:"lent,omitempty"`    // units out on open loans (1 for a single thing)
+	LentTo   string     `json:"lent_to,omitempty"` // holder of the oldest open loan
+	Due      string     `json:"due,omitempty"`     // earliest due date of the open loans (YYYY-MM-DD)
+	Overdue  bool       `json:"overdue,omitempty"`
 }
 
 // Alias is an extra code (e.g. an existing barcode) that points to an entry.
@@ -89,19 +98,23 @@ type Full struct {
 	Path     []PathPart `json:"path"`
 	Children []Summary  `json:"children"`
 	Photos   []Photo    `json:"photos"`
+	Loans    []Loan     `json:"loans"` // open loans
 	Aliases  []Alias    `json:"aliases"`
 	History  []Event    `json:"history"`
 }
 
-const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated`
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since`
 
 func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
 	var parent, qty sql.NullInt64
 	var code sql.NullString
 	var tags, props string
+	var inUse int
+	var since sql.NullInt64
 	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
-		&e.Notes, &e.Created, &e.Updated)
+		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since)
+	e.InUse, e.UseSince = inUse == 1, since.Int64
 	if err != nil {
 		return e, err
 	}
@@ -565,6 +578,11 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 			return e, err
 		}
 	}
+	if e.Kind != KindItem && old.InUse { // only items can be in use
+		if _, err := tx.Exec(`UPDATE entries SET in_use = 0, in_use_note = '', in_use_since = NULL WHERE id = ?`, id); err != nil {
+			return e, err
+		}
+	}
 	if len(changed) == 0 {
 		return e, nil
 	}
@@ -791,14 +809,22 @@ func (s *Store) Path(id int64) ([]PathPart, error) {
 	return t.path(id), nil
 }
 
-const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit,
+const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit, e.in_use, e.in_use_note,
+	COALESCE((SELECT SUM(COALESCE(l.quantity, 1)) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL), 0),
+	COALESCE((SELECT l.holder FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL ORDER BY l.since, l.id LIMIT 1), ''),
+	COALESCE((SELECT MIN(l.due) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL AND l.due != ''), ''),
 	(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id),
 	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), '')`
 
-func scanSummary(sc interface{ Scan(...any) error }) (Summary, error) {
+func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, error) {
 	var x Summary
 	var qty sql.NullInt64
-	err := sc.Scan(&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Children, &x.Thumb)
+	var inUse int
+	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
+		&x.Children, &x.Thumb}, extra...)
+	err := sc.Scan(dest...)
+	x.InUse = inUse == 1
+	x.Overdue = x.Due != "" && x.Due < today()
 	if qty.Valid {
 		q := qty.Int64
 		x.Quantity = &q
@@ -896,6 +922,9 @@ func (s *Store) GetFull(id int64) (Full, error) {
 		return f, err
 	}
 	if f.Ports, err = s.Ports(id); err != nil {
+		return f, err
+	}
+	if f.Loans, err = s.EntryLoans(id); err != nil {
 		return f, err
 	}
 	if f.History, err = s.History(id, 30); err != nil {
@@ -1050,13 +1079,13 @@ func (s *Store) Locations(root int64) ([]Location, error) {
 	out := []Location{}
 	for rows.Next() {
 		var l Location
-		var qty sql.NullInt64
-		if err := rows.Scan(&l.ID, &l.Kind, &l.Name, &l.Code, &l.Category, &qty, &l.Unit, &l.Children, &l.Thumb, &l.Description, &l.Items); err != nil {
+		var desc string
+		var items int
+		sum, err := scanSummary(rows, &desc, &items)
+		if err != nil {
 			return nil, err
 		}
-		if l.Thumb != "" {
-			l.Thumb = thumbName(l.Thumb)
-		}
+		l.Summary, l.Description, l.Items = sum, desc, items
 		l.Path = t.path(l.ID)
 		if root != 0 && l.ID != root {
 			under := false

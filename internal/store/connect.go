@@ -24,6 +24,7 @@ type ConnPiece struct {
 type Connection struct {
 	Pieces  []ConnPiece `json:"pieces"`   // empty = the two endpoints fit directly
 	OffSite int         `json:"off_site"` // pieces outside the preferred site
+	Busy    int         `json:"busy"`     // pieces in use or lent out – shown with a hint, never hidden
 }
 
 // ConnectOptions tune FindConnection.
@@ -193,6 +194,9 @@ func (s *Store) FindConnection(from, to Endpoint, opts ConnectOptions) ([]Connec
 								if opts.Site != 0 && (len(st.Path) == 0 || st.Path[0].ID != opts.Site) {
 									c.OffSite++
 								}
+								if st.InUse || st.Lent > 0 {
+									c.Busy++
+								}
 							}
 							found = append(found, c)
 							if shortest == 0 {
@@ -219,7 +223,10 @@ func (s *Store) FindConnection(from, to Endpoint, opts ConnectOptions) ([]Connec
 		if len(found[i].Pieces) != len(found[j].Pieces) {
 			return len(found[i].Pieces) < len(found[j].Pieces)
 		}
-		return found[i].OffSite < found[j].OffSite
+		if found[i].OffSite != found[j].OffSite {
+			return found[i].OffSite < found[j].OffSite
+		}
+		return found[i].Busy < found[j].Busy
 	})
 	// drop duplicates (same items in the same order, e.g. via the other identical port)
 	seen := map[string]bool{}

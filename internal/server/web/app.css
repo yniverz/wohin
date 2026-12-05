@@ -34,6 +34,10 @@ body { overscroll-behavior: none; }
 .ehead .title h2 { overflow-wrap: anywhere; }
 .ehead .desc { white-space: pre-wrap; color: var(--muted); margin: 0; }
 .ehead .notes { white-space: pre-wrap; margin: 0; }
+.tag.busy { color: var(--warn-text); border-color: var(--warn-line); background: var(--warn-bg); }
+.tag.busy.over { color: var(--err-text); border-color: var(--err-line); background: var(--err-bg); }
+.statusline { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.statusline span { min-width: 0; overflow-wrap: anywhere; }
 .codetag { font: 600 12px var(--mono); border: 1px solid var(--line-hi); border-radius: 6px; padding: 2px 8px; color: var(--text); background: var(--fill); }
 .qty { display: inline-flex; align-items: center; gap: 6px; }
 .qty .n { font: 600 15px var(--mono); min-width: 2ch; text-align: center; }
@@ -49,7 +53,7 @@ body { overscroll-behavior: none; }
 .list .li .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list .li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .li .sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list .li .side { display: flex; align-items: center; gap: 8px; flex: none; }
+.list .li .side { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 55%; }
 .list .empty-li { padding: 14px 18px; color: var(--muted); font-size: 13px; }
 .list .li.pick { cursor: pointer; }
 .list .li.sel { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); }

@@ -18,6 +18,10 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   site, never using an item more often than you own it. **What fits?** lists e.g. the batteries for a remote.
   Standards come with a small starting catalogue plus aliases ("USB Typ C" = "USB-C") and are learned as you type
   new ones; voltages, wattage etc. stay free properties.
+- **In use and lent out**: mark an item as *in use* (installed or running – it stays at its place, but you see at
+  once that it is taken) and lend items or boxes – to a friend or checked out to yourself – with holder, quantity for
+  counted things (4 of 8 batteries), optional due date. Loans are records, not notes: a list "Out" with overdue ones
+  first, return with one tap, everything in the history. Connect and What fits still show such things, with a hint.
 - **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
   extra codes match exactly.
 - **Codes and labels**: boxes get an automatic code (`W-0042`) or the one you wrote on them (`12`, `K3`). Existing
@@ -30,7 +34,7 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
   suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
-  delete (empty entries only), photos, recent changes.
+  mark in use, lend, return, list loans, delete (empty entries only), photos, recent changes.
 
 ## Run
 
@@ -71,7 +75,7 @@ Connector URL: `https://<your wohin>/mcp`.
 `POST /api/tokens` with `{"name": "…", "scope": "read" | "write", "expires_days": 0}` (same auth as the UI: proxy key,
 signed-in user, header `X-Wohin: 1`). The response carries the token once (`wht_…`); send it as
 `Authorization: Bearer <token>` to `/mcp`. Read-only tokens only see and may only call the read tools (search, get,
-list, locations, suggestions, connections, what fits, standards, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
+list, locations, suggestions, connections, what fits, standards, loans, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
 can be revoked under Settings (`DELETE /api/tokens/<id>`).
 
 Connected clients are listed (and can be disconnected) under Settings. Only hashes of tokens are stored; access tokens

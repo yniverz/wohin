@@ -50,11 +50,16 @@ const T = {
   from: ['Von (was du hast)', 'From (what you have)'], to: ['Nach (was du brauchst)', 'To (what you need)'], preferSite: ['Teile bevorzugt aus', 'Prefer pieces from'], anySite: ['egal wo', 'anywhere'],
   find: ['Suchen', 'Search'], resultsTitle: ['Ergebnis', 'Result'], noChain: ['Keine Kette aus deinen Sachen gefunden (bis 4 Teile).', 'No chain of your things found (up to 4 pieces).'], direct: ['Passt direkt – nichts dazwischen nötig.', 'Fits directly – nothing needed in between.'],
   option: ['Möglichkeit', 'Option'], pieces: ['Teile', 'pieces'], otherSite: ['an anderem Standort', 'at another site'], via: ['rein', 'in'], out: ['raus', 'out'],
+  inUse: ['in Benutzung', 'in use'], inUseBtn: ['In Benutzung…', 'In use…'], inUseOff: ['Nicht mehr in Benutzung', 'No longer in use'],
+  inUseNote: ['Wofür? (optional, z. B. Home-Server im Wohnzimmer)', 'What for? (optional, e.g. home server in the living room)'],
+  lend: ['Ausleihen…', 'Lend…'], lendTo: ['An wen? (oder „ich“)', 'To whom? (or "me")'], me: ['ich', 'me'], dueDate: ['Zurück bis (optional)', 'Back by (optional)'],
+  lendNote: ['Notiz (optional)', 'Note (optional)'], giveBack: ['Zurückgeben', 'Return'], lentTo: ['an', 'to'], until: ['bis', 'until'], sinceW: ['seit', 'since'],
+  overdue: ['überfällig', 'overdue'], away: ['Unterwegs', 'Out'], avail: ['verfügbar', 'available'], busyHint: ['belegt', 'busy'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  deletedEv: ['gelöscht', 'deleted'], photoEv: ['Foto', 'photo'], codeEv: ['Code', 'code'], back: ['Zurück', 'Back'],
+  deletedEv: ['gelöscht', 'deleted'], in_useEv: ['', ''], lentEv: ['ausgeliehen', 'lent'], returnedEv: ['zurück', 'returned'], photoEv: ['Foto', 'photo'], codeEv: ['Code', 'code'], back: ['Zurück', 'Back'],
 };
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
@@ -114,12 +119,26 @@ function ago(sec) {
 function pathText(path) { return (path || []).map((p) => p.name).join(' › '); }
 
 function crumbs(path) {
-  const el = h('div', { class: 'crumbs' });
-  (path || []).forEach((p, i) => {
-    if (i) el.append(h('span', { class: 'sep', text: '›' }));
+  const el = h('div', { class: 'crumbs' }, h('a', { href: '#/', text: t('sites') }));
+  (path || []).forEach((p) => {
+    el.append(h('span', { class: 'sep', text: '›' }));
     el.append(h('a', { href: '#/e/' + p.id, text: p.name }));
   });
   return el;
+}
+
+function fmtDate(sec) { return new Date(sec * 1000).toLocaleDateString(DE ? 'de-DE' : undefined, { day: '2-digit', month: '2-digit', year: 'numeric' }); }
+function fmtDue(d) { const [y, m, dd] = d.split('-'); return DE ? `${dd}.${m}.${y}` : d; }
+// status tags of an entry summary: in use, lent (overdue in red)
+function statusTags(x) {
+  const out = [];
+  if (x.in_use) out.push(h('span', { class: 'tag busy', title: x.in_use_note || '', text: t('inUse') }));
+  if (x.lent) {
+    let txt = t('lentTo') + ' ' + x.lent_to + (x.quantity !== null && x.quantity !== undefined ? ` (${x.lent})` : '');
+    if (x.due) txt += ' · ' + t('until') + ' ' + fmtDue(x.due);
+    out.push(h('span', { class: 'tag busy' + (x.overdue ? ' over' : ''), text: txt }));
+  }
+  return out;
 }
 
 function qtyText(e) {
@@ -139,6 +158,7 @@ function entryRow(x, opts) {
   if (x.category) sub.push(x.category);
   if (x.children) sub.push(x.children + ' ' + t('inside'));
   const side = h('span', { class: 'side' },
+    statusTags(x),
     x.fuzzy ? h('span', { class: 'meta', text: t('similar') }) : null,
     qtyText(x) ? h('span', { class: 'meta', text: qtyText(x) }) : null,
     x.code ? h('span', { class: 'codetag', text: x.code }) : null,
@@ -216,13 +236,17 @@ function render(...kids) {
 
 // ---------- home
 async function home() {
-  const [sites, hist, stats] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats')]);
+  const [sites, hist, stats, loans] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans')]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
     h('span', { class: 'meta', text: `${stats.item} ${t('item')} · ${stats.box} ${t('box')} · ${stats.place} ${t('place')}` }));
   const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
   if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
   const foot = h('div', { class: 'panel-foot' }, h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
   const kids = [panel(head, list, foot)];
+  if (loans.length) {
+    kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('away') }), h('span', { class: 'meta', text: String(loans.length) })),
+      h('div', { class: 'list' }, loans.map((l) => entryRow(l.entry, { showPath: true })))));
+  }
   if (hist.length) kids.push(panel(t('recent'), h('div', { class: 'panel-body hist' }, hist.map(eventRow))));
   render(...kids);
 }
@@ -232,7 +256,7 @@ function eventRow(ev) {
   if (ev.action !== 'deleted') what.append(h('a', { href: '#/e/' + ev.entry_id, text: ev.entry_name }));
   else what.append(h('span', { text: ev.entry_name }));
   // photo/code lines say it all in their detail ("photo added"); the others name the action first
-  if ((ev.action === 'photo' || ev.action === 'code') && ev.detail) what.append(' – ' + ev.detail);
+  if ((ev.action === 'photo' || ev.action === 'code' || ev.action === 'in_use') && ev.detail) what.append(' – ' + ev.detail);
   else what.append(' ' + t(ev.action + 'Ev') + (ev.detail ? ' – ' + ev.detail : ''));
   return h('div', { class: 'ev' }, h('span', { class: 'meta', text: ago(ev.at) }), what);
 }
@@ -270,8 +294,19 @@ async function entryView(id) {
   const title = h('div', { class: 'title' }, h('h2', { text: e.name }), e.code ? h('span', { class: 'codetag', text: e.code }) : null,
     h('span', { class: 'badge', text: t(e.kind) }));
   const head = h('div', { class: 'ehead' });
-  if (e.path.length) head.append(crumbs(e.path));
+  head.append(crumbs(e.path));
   head.append(title);
+  if (e.in_use) {
+    head.append(h('div', { class: 'note warn statusline' }, h('span', { text: t('inUse') + (e.in_use_note ? ' – ' + e.in_use_note : '') + (e.in_use_since ? ' · ' + t('sinceW') + ' ' + fmtDate(e.in_use_since) : '') }),
+      h('button', { class: 'small ghost', text: t('inUseOff'), onclick: async () => { try { await api('POST', `/api/entries/${id}/in-use`, { in_use: false }); route(); } catch (err) { fail(err); } } })));
+  }
+  for (const l of e.loans || []) {
+    const qty = l.quantity !== null && l.quantity !== undefined ? ` · ${l.quantity}${e.unit ? ' ' + e.unit : ''}` : '';
+    const due = l.due ? ` · ${t('until')} ${fmtDue(l.due)}${l.overdue ? ' (' + t('overdue') + ')' : ''}` : '';
+    head.append(h('div', { class: 'note statusline' + (l.overdue ? ' err' : ' warn') },
+      h('span', { text: `${t('lentTo')} ${l.holder}${qty} · ${t('sinceW')} ${fmtDate(l.since)}${due}${l.note ? ' – ' + l.note : ''}` }),
+      h('button', { class: 'small ghost', text: t('giveBack'), onclick: async () => { try { await api('POST', `/api/loans/${l.id}/return`); toast(t('saved')); route(); } catch (err) { fail(err); } } })));
+  }
   if (e.quantity !== null && e.quantity !== undefined) {
     const n = h('span', { class: 'n', text: e.quantity });
     const step = async (d) => {
@@ -300,6 +335,8 @@ async function entryView(id) {
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => labelDialog(e), text: t('label') }) : null,
+    e.kind === 'item' && !e.in_use ? h('button', { class: 'small', onclick: () => inUseDialog(e), text: t('inUseBtn') }) : null,
+    (e.kind === 'item' || e.kind === 'box') && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
     h('button', { class: 'small', onclick: () => aliasDialog(e), text: t('addAlias') }),
     e.ports && e.ports.length ? h('button', { class: 'small', onclick: () => fitsDialog(e), text: t('whatFits') }) : null,
     h('span', { class: 'spacer' }),
@@ -725,6 +762,42 @@ async function formView(o) {
   loadSug();
 }
 
+// ---------- in use / lend
+function inUseDialog(e) {
+  const note = h('input', { placeholder: t('inUseNote'), maxlength: '200', 'aria-label': t('inUseNote') });
+  const save = async () => { try { await api('POST', `/api/entries/${e.id}/in-use`, { in_use: true, note: note.value }); closeDialog(); route(); } catch (err) { fail(err); } };
+  note.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } });
+  openDialog(t('inUse') + ' – ' + e.name, h('div', { class: 'form' }, note, h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: save }))));
+  setTimeout(() => note.focus(), 50);
+}
+
+async function lendDialog(e) {
+  const holders = await api('GET', '/api/holders').catch(() => []);
+  const who = h('input', { placeholder: t('lendTo'), list: 'holders', autocomplete: 'off', maxlength: '80', 'aria-label': t('lendTo') });
+  const meBtn = h('button', { class: 'small', type: 'button', text: t('me'), onclick: () => { who.value = t('me'); } });
+  const lentNow = (e.loans || []).reduce((n, l) => n + (l.quantity || 0), 0);
+  const counted = e.quantity !== null && e.quantity !== undefined;
+  const qty = counted ? h('input', { type: 'number', min: '1', max: String(e.quantity - lentNow), value: String(e.quantity - lentNow), inputmode: 'numeric', 'aria-label': t('quantity') }) : null;
+  const due = h('input', { type: 'date', 'aria-label': t('dueDate') });
+  const note = h('input', { placeholder: t('lendNote'), maxlength: '500', 'aria-label': t('lendNote') });
+  const save = async () => {
+    if (!who.value.trim()) { who.focus(); return; }
+    const body = { holder: who.value, due: due.value, note: note.value };
+    if (qty) body.quantity = parseInt(qty.value || '0', 10);
+    try { await api('POST', `/api/entries/${e.id}/loans`, body); closeDialog(); toast(t('saved')); route(); } catch (err) { fail(err); }
+  };
+  const form = h('div', { class: 'form' },
+    h('div', { class: 'field' }, h('label', { text: t('lendTo') }), h('div', { class: 'row' }, who, meBtn), h('datalist', { id: 'holders' }, holders.map((x) => h('option', { value: x })))),
+    qty ? h('div', { class: 'field' }, h('label', { text: `${t('quantity')} (${e.quantity - lentNow} ${t('avail')})` }), qty) : null,
+    h('div', { class: 'field' }, h('label', { text: t('dueDate') }), due),
+    h('div', { class: 'field' }, h('label', { text: t('lendNote') }), note),
+    h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: save })));
+  who.classList.add('spacer');
+  form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); save(); } });
+  openDialog(t('lend').replace('…', '') + ' – ' + e.name, form);
+  setTimeout(() => who.focus(), 50);
+}
+
 // ---------- what fits / connect
 async function fitsDialog(e) {
   const pf = await api('GET', `/api/entries/${e.id}/fits`).catch((err) => { fail(err); return null; });
@@ -761,10 +834,10 @@ async function connectView(params) {
       if (!conns.length) { results.append(h('p', { class: 'muted', text: t('noChain') })); return; }
       if (conns.length === 1 && !conns[0].pieces.length) { results.append(h('p', { text: t('direct') })); return; }
       conns.forEach((c, i) => {
-        results.append(h('h3', { class: i ? 'field' : null, text: `${t('option')} ${i + 1} · ${c.pieces.length} ${t('pieces')}${c.off_site ? ' · ' + c.off_site + ' ' + t('otherSite') : ''}` }));
+        results.append(h('h3', { class: i ? 'field' : null, text: `${t('option')} ${i + 1} · ${c.pieces.length} ${t('pieces')}${c.off_site ? ' · ' + c.off_site + ' ' + t('otherSite') : ''}${c.busy ? ' · ' + c.busy + ' ' + t('busyHint') : ''}` }));
         results.append(h('div', { class: 'list' }, c.pieces.map((p) => {
           const row = entryRow(p, { showPath: true });
-          row.querySelector('.main').append(h('span', { class: 'sub', text: `${t('via')}: ${portLabel(p.in)} → ${t('out')}: ${portLabel(p.out)}` }));
+          row.querySelector('.main').append(h('span', { class: 'sub', text: `${t('via')}: ${portLabel(p.in)} → ${t('out')}: ${portLabel(p.out)}${p.in_use && p.in_use_note ? ' · ' + t('inUse') + ': ' + p.in_use_note : ''}` }));
           return row;
         })));
       });

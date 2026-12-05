@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/yniverz/wohin/internal/store"
 )
@@ -35,6 +36,12 @@ to the port they need ("laptop USB-C socket" → "monitor HDMI socket"); what_fi
 (batteries for a remote, bits for a screw). When adding cables, adapters, batteries, bulbs, screws etc., record their
 ports (list_standards shows the known names; new names are learned). Check voltages, power, lengths etc. in the
 properties yourself – the port model only knows standard and side.
+
+In use and lent: an item can be marked "in use" (installed or running somewhere – it stays at its place, but the user
+may not want to take it) and items/boxes can be lent out (to someone, or checked out by the user themself: holder,
+optional quantity for counted things, optional due date). Search results, get_entry and find_connection show this
+– still suggest such things when they are the only or best option, but say they are in use or lent and to whom.
+Use set_in_use, lend and return_item when the user tells you; list_loans shows everything that is out, overdue first.
 
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
@@ -112,6 +119,14 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"entry": ref, "standard": str, "side": sideSchema})},
 	{"name": "list_standards", "description": "Known port standards (name, family, aliases), most used first; optional text filter.",
 		"inputSchema": obj(map[string]any{"query": str})},
+	{"name": "set_in_use", "description": "Mark an item as in use (installed/running somewhere – it stays at its place) or no longer in use. note: what it is used for.",
+		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "note": str}, "entry", "in_use")},
+	{"name": "lend", "description": "Record that an item or box is out with someone – lent to a friend, or checked out by the user (to: \"me\" or their name). Counted things can be lent in parts (quantity; default: all that is available). due: optional return date YYYY-MM-DD.",
+		"inputSchema": obj(map[string]any{"entry": ref, "to": str, "quantity": integer, "due": map[string]any{"type": "string", "description": "YYYY-MM-DD"}, "note": str}, "entry", "to")},
+	{"name": "return_item", "description": "Mark a loan as returned: give the entry (if it has exactly one open loan) or the loan id from get_entry/list_loans.",
+		"inputSchema": obj(map[string]any{"entry": ref, "loan_id": integer})},
+	{"name": "list_loans", "description": "Everything that is lent out or checked out right now: holder, quantity, since, due date, overdue first.",
+		"inputSchema": obj(map[string]any{})},
 	{"name": "get_photos", "description": "The photos of an entry (small JPEGs), e.g. to see what a box contains.",
 		"inputSchema": obj(map[string]any{"entry": ref, "limit": integer}, "entry")},
 	{"name": "recent_changes", "description": "The latest changes in the inventory (added, moved, edited, deleted).",
@@ -122,7 +137,7 @@ var tools = []map[string]any{
 var readTools = map[string]bool{
 	"search_inventory": true, "get_entry": true, "list_children": true, "list_locations": true,
 	"suggest_location": true, "get_photos": true, "recent_changes": true,
-	"find_connection": true, "what_fits": true, "list_standards": true,
+	"find_connection": true, "what_fits": true, "list_standards": true, "list_loans": true,
 }
 
 // toolsFor returns the tools a caller with this scope may use.
@@ -172,11 +187,36 @@ type mcpSummary struct {
 	Location string `json:"location,omitempty"`
 	Photos   bool   `json:"has_photo,omitempty"`
 	Fuzzy    bool   `json:"similar_spelling,omitempty"`
+	InUse    string `json:"in_use,omitempty"` // "yes" or what it is used for
+	LentOut  string `json:"lent_out,omitempty"`
+}
+
+func statusText(x store.Summary) (inUse, lent string) {
+	if x.InUse {
+		inUse = "yes"
+		if x.UseNote != "" {
+			inUse = x.UseNote
+		}
+	}
+	if x.Lent > 0 {
+		lent = "to " + x.LentTo
+		if x.Quantity != nil {
+			lent = fmt.Sprintf("%d %s", x.Lent, lent)
+		}
+		if x.Due != "" {
+			lent += " until " + x.Due
+		}
+		if x.Overdue {
+			lent += " (overdue)"
+		}
+	}
+	return
 }
 
 func summarize(x store.Summary) mcpSummary {
+	u, l := statusText(x)
 	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Code: x.Code, Category: x.Category, Quantity: x.Quantity,
-		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != ""}
+		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != "", InUse: u, LentOut: l}
 }
 
 type args map[string]any
@@ -261,6 +301,18 @@ func fitList(fs []store.Fit) []mcpSummaryFit {
 	return out
 }
 
+func loanList(ls []store.Loan) string {
+	parts := make([]string, 0, len(ls))
+	for _, l := range ls {
+		t := fmt.Sprintf("%d (to %s", l.ID, l.Holder)
+		if l.Quantity != nil {
+			t += fmt.Sprintf(", %d", *l.Quantity)
+		}
+		parts = append(parts, t+")")
+	}
+	return strings.Join(parts, ", ")
+}
+
 func portText(p store.Port) string {
 	t := p.Standard + " " + p.Side
 	if p.Count > 1 {
@@ -287,7 +339,16 @@ func connectionsText(conns []store.Connection) string {
 			if p.Code != "" {
 				name += " (" + p.Code + ")"
 			}
-			fmt.Fprintf(&b, "  %d. %s [id %d] – plug in via %s, continues as %s – in %s\n", j+1, name, p.ID, portText(p.In), portText(p.Out), loc)
+			hint := ""
+			if u, l := statusText(p.Summary); u != "" || l != "" {
+				if u != "" {
+					hint += " – IN USE (" + u + ")"
+				}
+				if l != "" {
+					hint += " – LENT OUT " + l
+				}
+			}
+			fmt.Fprintf(&b, "  %d. %s [id %d] – plug in via %s, continues as %s – in %s%s\n", j+1, name, p.ID, portText(p.In), portText(p.Out), loc, hint)
 		}
 	}
 	return b.String()
@@ -380,6 +441,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "code": f.Code, "extra_codes": aliases,
 			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
 			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
+			"in_use": f.InUse, "in_use_note": f.UseNote, "open_loans": f.Loans,
 			"contains": children, "history": hist}), nil
 	case "list_children":
 		var parent *int64
@@ -638,6 +700,88 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			return nil, err
 		}
 		return jsonResult(fitList(fs)), nil
+	case "set_in_use":
+		id, err := s.resolve(a, "entry")
+		if err != nil {
+			return nil, err
+		}
+		on, _ := a["in_use"].(bool)
+		note, _ := a.str("note")
+		e, err := s.st.SetInUse(id, on, note, who)
+		if err != nil {
+			return nil, err
+		}
+		if e.InUse {
+			return textResult(fmt.Sprintf("%q is now marked in use", e.Name), false), nil
+		}
+		return textResult(fmt.Sprintf("%q is no longer in use", e.Name), false), nil
+	case "lend":
+		id, err := s.resolve(a, "entry")
+		if err != nil {
+			return nil, err
+		}
+		var req store.LendRequest
+		req.Holder, _ = a.str("to")
+		req.Due, _ = a.str("due")
+		req.Note, _ = a.str("note")
+		if q, ok := a.num("quantity"); ok {
+			req.Quantity = &q
+		}
+		l, err := s.st.Lend(id, req, who)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(map[string]any{"loan_id": l.ID, "to": l.Holder, "quantity": l.Quantity, "due": l.Due}), nil
+	case "return_item":
+		var loanID int64
+		if n, ok := a.num("loan_id"); ok && n > 0 {
+			loanID = n
+		} else {
+			id, err := s.resolve(a, "entry")
+			if err != nil {
+				return nil, err
+			}
+			ls, err := s.st.EntryLoans(id)
+			if err != nil {
+				return nil, err
+			}
+			switch len(ls) {
+			case 0:
+				return textResult("this entry is not lent out", true), nil
+			case 1:
+				loanID = ls[0].ID
+			default:
+				return textResult("several open loans – call again with loan_id: "+loanList(ls), true), nil
+			}
+		}
+		l, err := s.st.ReturnLoan(loanID, who)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(fmt.Sprintf("returned (from %s)", l.Holder), false), nil
+	case "list_loans":
+		ls, err := s.st.OpenLoans()
+		if err != nil {
+			return nil, err
+		}
+		if len(ls) == 0 {
+			return textResult("nothing is lent out", false), nil
+		}
+		type row struct {
+			LoanID   int64      `json:"loan_id"`
+			Entry    mcpSummary `json:"entry"`
+			To       string     `json:"to"`
+			Quantity *int64     `json:"quantity,omitempty"`
+			Since    string     `json:"since"`
+			Due      string     `json:"due,omitempty"`
+			Overdue  bool       `json:"overdue,omitempty"`
+			Note     string     `json:"note,omitempty"`
+		}
+		out := []row{}
+		for _, l := range ls {
+			out = append(out, row{l.ID, summarize(*l.Entry), l.Holder, l.Quantity, time.Unix(l.Since, 0).Format("2006-01-02"), l.Due, l.Overdue, l.Note})
+		}
+		return jsonResult(out), nil
 	case "list_standards":
 		q, _ := a.str("query")
 		sts, err := s.st.Standards(q)
