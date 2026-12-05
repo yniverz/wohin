@@ -209,6 +209,37 @@ func (e *Entry) clean() error {
 	return nil
 }
 
+// Nesting rules: a site is the top; places go into sites or places; boxes into places or other boxes; items into
+// places or boxes. Nothing goes into an item, and boxes and items never sit directly in a site.
+var allowedParents = map[string][]string{
+	KindPlace: {KindSite, KindPlace},
+	KindBox:   {KindPlace, KindBox},
+	KindItem:  {KindPlace, KindBox},
+}
+
+// AllowedIn reports whether an entry of kind child may be placed directly inside one of kind parent.
+func AllowedIn(child, parent string) bool {
+	for _, k := range allowedParents[child] {
+		if k == parent {
+			return true
+		}
+	}
+	return false
+}
+
+var kindNames = map[string]string{KindSite: "a site", KindPlace: "a place", KindBox: "a box", KindItem: "an item"}
+
+func placementRule(kind string) string {
+	switch kind {
+	case KindPlace:
+		return "a place goes into a site or another place"
+	case KindBox:
+		return "a box goes into a place or another box"
+	default:
+		return "an item goes into a place or a box"
+	}
+}
+
 // checkParent validates where an entry of kind may live.
 func checkParent(q queryer, kind string, parent *int64) error {
 	if kind == KindSite {
@@ -218,7 +249,7 @@ func checkParent(q queryer, kind string, parent *int64) error {
 		return nil
 	}
 	if parent == nil {
-		return userErr("everything except a site needs a parent")
+		return userErr("everything except a site needs a parent – %s", placementRule(kind))
 	}
 	p, err := getEntry(q, *parent)
 	if errors.Is(err, ErrNotFound) {
@@ -227,10 +258,29 @@ func checkParent(q queryer, kind string, parent *int64) error {
 	if err != nil {
 		return err
 	}
-	if kind == KindPlace && (p.Kind == KindBox || p.Kind == KindItem) {
-		return userErr("a place cannot be inside a box or an item")
+	if !AllowedIn(kind, p.Kind) {
+		return userErr("%s cannot be directly inside %s (%q) – %s", kindNames[kind], kindNames[p.Kind], p.Name, placementRule(kind))
 	}
 	return nil
+}
+
+// checkChildren validates that everything inside an entry may stay there if the entry becomes kind.
+func checkChildren(q queryer, id int64, kind string) error {
+	rows, err := q.Query(`SELECT kind, name FROM entries WHERE parent_id = ?`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ck, cn string
+		if err := rows.Scan(&ck, &cn); err != nil {
+			return err
+		}
+		if !AllowedIn(ck, kind) {
+			return userErr("cannot become %s: it contains %s (%q) – %s", kindNames[kind], kindNames[ck], cn, placementRule(ck))
+		}
+	}
+	return rows.Err()
 }
 
 func jsonText(v any) string {
@@ -434,10 +484,11 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		if !ValidKind(*p.Kind) || *p.Kind == KindSite || e.Kind == KindSite {
 			return e, userErr("kind can only change between place, box and item")
 		}
-		if *p.Kind == KindPlace {
-			if err := checkParent(tx, KindPlace, e.ParentID); err != nil {
-				return e, err
-			}
+		if err := checkParent(tx, *p.Kind, e.ParentID); err != nil {
+			return e, err
+		}
+		if err := checkChildren(tx, id, *p.Kind); err != nil {
+			return e, err
 		}
 		e.Kind = *p.Kind
 		changed = append(changed, "kind")

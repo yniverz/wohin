@@ -95,29 +95,33 @@ func TestAuthAndAPI(t *testing.T) {
 	if r.StatusCode != 201 {
 		t.Fatal(r.StatusCode, body)
 	}
-	_, body = do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"box","name":"Box","parent_id":1,"code":"K3"}`})
+	if r, b := do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"box","name":"Box","parent_id":1}`}); r.StatusCode != 400 {
+		t.Fatal("box directly in a site accepted", b)
+	}
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"place","name":"Room","parent_id":1}`})
+	_, body = do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"box","name":"Box","parent_id":2,"code":"K3"}`})
 	if !strings.Contains(body, `"code":"K3"`) {
 		t.Fatal(body)
 	}
-	if r, _ := do(t, ts, req{path: "/c/k3", user: me}); r.StatusCode != 302 || r.Header.Get("Location") != "/#/e/2" {
+	if r, _ := do(t, ts, req{path: "/c/k3", user: me}); r.StatusCode != 302 || r.Header.Get("Location") != "/#/e/3" {
 		t.Fatal("code redirect", r.StatusCode, r.Header.Get("Location"))
 	}
 	if r, _ := do(t, ts, req{path: "/c/nope", user: me}); r.Header.Get("Location") != "/#/code/nope" {
 		t.Fatal("unknown code redirect", r.Header.Get("Location"))
 	}
-	if r, b := do(t, ts, req{path: "/labels/2.png", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "\x89PNG") {
+	if r, b := do(t, ts, req{path: "/labels/3.png", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "\x89PNG") {
 		t.Fatal("label", r.StatusCode)
 	}
 	if r, _ := do(t, ts, req{path: "/labels/1.png", user: me}); r.StatusCode != 400 {
 		t.Fatal("label without code", r.StatusCode)
 	}
-	if r, b := do(t, ts, req{path: "/labels.lbx?ids=2", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "PK") {
+	if r, b := do(t, ts, req{path: "/labels.lbx?ids=3", user: me}); r.StatusCode != 200 || !strings.HasPrefix(b, "PK") {
 		t.Fatal("lbx", r.StatusCode)
 	}
-	_, body = do(t, ts, req{path: "/api/entries/2", user: me})
+	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	var f store.Full
 	_ = json.Unmarshal([]byte(body), &f)
-	if f.Name != "Box" || len(f.Path) != 1 || f.History[0].Actor != me {
+	if f.Name != "Box" || len(f.Path) != 2 || f.History[0].Actor != me {
 		t.Fatalf("%+v", f)
 	}
 }
@@ -125,7 +129,8 @@ func TestAuthAndAPI(t *testing.T) {
 func TestOAuthAndMCP(t *testing.T) {
 	ts, _ := setup(t)
 	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`})
-	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"USB-C Ladekabel","parent_id":1}`})
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"place","name":"Room","parent_id":1}`})
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"USB-C Ladekabel","parent_id":2}`})
 
 	// unauthenticated MCP → 401 with metadata pointer
 	r, _ := do(t, ts, req{method: "POST", path: "/mcp", body: `{}`, noCSRF: true})
@@ -202,19 +207,19 @@ func TestOAuthAndMCP(t *testing.T) {
 	if !strings.Contains(body, "USB-C Ladekabel") || !strings.Contains(body, `Home`) {
 		t.Fatal(body)
 	}
-	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"box","name":"Cables","parent":"1","properties":{"color":"red"}}}}`})
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"box","name":"Cables","parent":"2","properties":{"color":"red"}}}}`})
 	if !strings.Contains(body, `W-0001`) {
 		t.Fatal(body)
 	}
-	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"move_entry","arguments":{"entry":"2","to":"W-0001"}}}`})
-	if !strings.Contains(body, "Home › Cables (W-0001)") {
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"move_entry","arguments":{"entry":"3","to":"W-0001"}}}`})
+	if !strings.Contains(body, "Home › Room › Cables (W-0001)") {
 		t.Fatal(body)
 	}
 	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"delete_entry","arguments":{"entry":"W-0001"}}}`})
 	if !strings.Contains(body, `"isError":true`) {
 		t.Fatal("non-empty delete", body)
 	}
-	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_entry","arguments":{"entry":"2"}}}`})
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_entry","arguments":{"entry":"3"}}}`})
 	if !strings.Contains(body, "mcp:Claude ("+me+")") {
 		t.Fatal("actor in history", body)
 	}

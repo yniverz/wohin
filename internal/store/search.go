@@ -386,7 +386,7 @@ func (s *Store) Suggest(name, category string, tags []string, limit int) ([]Sugg
 	out := []Suggestion{}
 	for id, sc := range score {
 		l, ok := byID[id]
-		if !ok { // inside an item (e.g. a toolbox) – still a fine place
+		if !ok { // not a location (should not happen with the nesting rules) – still show it
 			x, err := scanSummary(s.db.QueryRow(`SELECT `+summaryCols+` FROM entries e WHERE e.id = ?`, id))
 			if err != nil {
 				continue

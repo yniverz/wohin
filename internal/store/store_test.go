@@ -202,3 +202,39 @@ func withOrientation(j []byte, o uint16) []byte {
 	out = append(out, app1...)
 	return append(out, j[2:]...)
 }
+
+func TestNestingRules(t *testing.T) {
+	s := open(t)
+	site := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Room", &site.ID, nil)
+	box := mk(t, s, KindBox, "Box", &room.ID, nil)
+	inner := mk(t, s, KindBox, "Inner box", &box.ID, nil)
+	item := mk(t, s, KindItem, "Thing", &inner.ID, nil)
+	for _, c := range []struct {
+		kind   string
+		parent int64
+	}{{KindItem, site.ID}, {KindBox, site.ID}, {KindItem, item.ID}, {KindBox, item.ID}, {KindPlace, box.ID}, {KindPlace, item.ID}} {
+		p := c.parent
+		if _, err := s.Create(NewEntry{Entry: Entry{Kind: c.kind, Name: "x", ParentID: &p}}, ""); err == nil {
+			t.Errorf("%s inside entry %d accepted", c.kind, c.parent)
+		}
+	}
+	if _, err := s.Move(box.ID, site.ID, ""); err == nil {
+		t.Error("box moved directly into a site")
+	}
+	if _, err := s.Move(item.ID, room.ID, ""); err != nil {
+		t.Errorf("item into place refused: %v", err)
+	}
+	k := KindItem
+	if _, err := s.Update(box.ID, Patch{Kind: &k}, ""); err == nil {
+		t.Error("box with content became an item")
+	}
+	pk := KindPlace
+	if _, err := s.Update(inner.ID, Patch{Kind: &pk}, ""); err == nil {
+		t.Error("box inside a box became a place")
+	}
+	bk := KindBox
+	if _, err := s.Update(room.ID, Patch{Kind: &bk}, ""); err == nil {
+		t.Error("place directly in a site became a box")
+	}
+}

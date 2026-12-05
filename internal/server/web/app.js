@@ -38,13 +38,16 @@ const T = {
   clients: ['Verbundene Clients', 'Connected clients'], noClients: ['Noch keine.', 'None yet.'], revoke: ['Trennen', 'Disconnect'], lastUsed: ['zuletzt', 'last used'],
   backup: ['Sicherung', 'Backup'], exportJson: ['Alles als JSON exportieren', 'Export everything as JSON'], exportHint: ['Fotos liegen im Datenordner (photos/).', 'Photos are in the data folder (photos/).'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
-  cover: ['Als Titelbild', 'Make cover'], putInside: ['Etwas hineinlegen', 'Put something inside'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
+  cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
   deletedEv: ['gelöscht', 'deleted'], photoEv: ['Foto', 'photo'], codeEv: ['Code', 'code'], back: ['Zurück', 'Back'],
 };
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
+// nesting rules (same as the server): what may sit directly inside what
+const PARENTS = { place: ['site', 'place'], box: ['place', 'box'], item: ['place', 'box'] };
+const allowedIn = (child, parent) => (PARENTS[child] || []).includes(parent);
 
 // ---------- DOM helpers
 function h(tag, attrs, ...kids) {
@@ -292,18 +295,15 @@ async function entryView(id) {
   photos._panel = photoPanel;
 
   const addBtns = h('div', { class: 'row' });
-  const canPlace = e.kind === 'site' || e.kind === 'place';
-  addBtns.append(h('a', { class: 'btn small', href: `#/new/item?parent=${id}`, text: '+ ' + t('item') }));
-  addBtns.append(h('a', { class: 'btn small', href: `#/new/box?parent=${id}`, text: '+ ' + t('box') }));
-  if (canPlace) addBtns.append(h('a', { class: 'btn small', href: `#/new/place?parent=${id}`, text: '+ ' + t('place') }));
+  for (const k of ['item', 'box', 'place']) {
+    if (allowedIn(k, e.kind)) addBtns.append(h('a', { class: 'btn small', href: `#/new/${k}?parent=${id}`, text: '+ ' + t(k) }));
+  }
   const contHead = h('div', { class: 'panel-head' }, h('h3', { text: t('contents') }), h('span', { class: 'meta', text: String(e.children.length) }), h('span', { class: 'spacer' }), addBtns);
   const list = h('div', { class: 'list' }, e.children.map((x) => entryRow(x)));
   if (!e.children.length) list.append(h('div', { class: 'empty-li', text: t('empty') }));
 
   const kids = [h('section', { class: 'panel' }, head), photoPanel];
-  // a thing usually contains nothing: show its contents only when there are some (adding stays possible)
-  if (e.kind !== 'item' || e.children.length) kids.push(panel(contHead, list));
-  else actions.insertBefore(h('a', { class: 'btn small', href: `#/new/item?parent=${id}`, text: '+ ' + t('putInside') }), actions.querySelector('.spacer'));
+  if (e.kind !== 'item') kids.push(panel(contHead, list)); // nothing goes into an item
   if (e.history.length) kids.push(panel(t('history'), h('div', { class: 'panel-body hist' }, e.history.map(eventRow))));
   render(...kids);
 }
@@ -402,7 +402,7 @@ async function pickLocation(title, opts) {
 }
 
 async function moveDialog(e) {
-  const to = await pickLocation(t('moveTo'), { exclude: e.id, kindOK: (l) => e.kind !== 'place' || l.kind === 'site' || l.kind === 'place' });
+  const to = await pickLocation(t('moveTo'), { exclude: e.id, kindOK: (l) => allowedIn(e.kind, l.kind) });
   if (!to) return;
   try { await api('POST', `/api/entries/${e.id}/move`, { to: to.id }); toast(t('moved')); route(); } catch (err) { fail(err); }
 }
@@ -579,7 +579,7 @@ async function formView(o) {
   const showParent = () => { parentText.textContent = parent ? parent.label : t('noParent'); parentText.classList.toggle('muted', !parent); };
   showParent();
   const choose = async () => {
-    const x = await pickLocation(t('where'), { kindOK: (l) => e.kind !== 'place' || l.kind === 'site' || l.kind === 'place' });
+    const x = await pickLocation(t('where'), { kindOK: (l) => allowedIn(e.kind, l.kind) });
     if (x) { const p = await api('GET', '/api/entries/' + x.id); parent = { id: p.id, label: pathText(p.path.concat([{ name: p.name }])) }; showParent(); }
   };
   const sugBox = h('div', { class: 'suggest' });

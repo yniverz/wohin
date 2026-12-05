@@ -20,7 +20,7 @@ const (
 	KindSite  = "site"  // top level: a home, an office, a storage unit
 	KindPlace = "place" // room, shelf, compartment, drawer … – a fixed location
 	KindBox   = "box"   // a container that can move together with its content
-	KindItem  = "item"  // a thing (may contain other things, e.g. a toolbox)
+	KindItem  = "item"  // a thing (contains nothing – a toolbox with content is a box)
 )
 
 // ValidKind reports whether k is one of the four kinds.

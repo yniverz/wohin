@@ -23,7 +23,8 @@ endpoint with its own OAuth authorization server.
 ## Layout
 
 - `cmd/wohin`: config from env, HTTP server, `healthcheck` / `version` subcommands.
-- `internal/store`: SQLite schema + all data access. Entries (one tree: site → place → box → item), codes
+- `internal/store`: SQLite schema + all data access. Entries (one tree: site → place → box → item; nesting rules in
+  `allowedParents` – mirrored in `app.js` `PARENTS`), codes
   (`code_norm` unique; extra codes in `aliases`; uniqueness across both via `codeOwner`), photos (downscale + EXIF
   orientation, files in `photos/`), history, search (FTS5 trigram table `entries_fts` maintained by `refreshFTS`, plus
   a fuzzy fallback with trigram Dice + edit distance), suggestions, export, OAuth state.

@@ -19,7 +19,8 @@ var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 
 const mcpInstructions = `wohin is a personal inventory: everything the user owns and where it is. Entries form a tree:
 sites (homes, offices) at the top, places inside them (rooms, shelves, compartments, drawers), boxes (containers that can
-move with their content) and items (things; an item may contain other things). Boxes and places often have a code
+move with their content) and items (things). Nesting rules: places go into a site or another place; boxes into a place or
+another box; items into a place or a box. Nothing goes into an item, and boxes/items never sit directly in a site. Boxes and places often have a code
 printed on a label (e.g. "W-0042" or a number the user wrote on the box) – codes work wherever an id is asked for.
 
 Finding things: search_inventory (substring + typo tolerant), then get_entry for details, the full location path and
@@ -78,11 +79,11 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"below": ref})},
 	{"name": "suggest_location", "description": "Places that already hold things similar to a new one (same words in the name, same category, shared tags), best first.",
 		"inputSchema": obj(map[string]any{"name": str, "category": str, "tags": map[string]any{"type": "array", "items": str}}, "name")},
-	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent. Only after the user agreed to the place.",
+	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent: a place goes into a site or place, a box into a place or box, an item into a place or box. Only after the user agreed to the place.",
 		"inputSchema": obj(withFields(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"site", "place", "box", "item"}}, "parent": ref}), "kind", "name")},
 	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). properties replaces all properties; code \"\" removes the code.",
 		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}}}), "entry")},
-	{"name": "move_entry", "description": "Move an entry (with everything inside it) into another place, box or item.",
+	{"name": "move_entry", "description": "Move an entry (with everything inside it) somewhere else – same nesting rules as add_entry.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": ref}, "entry", "to")},
 	{"name": "adjust_quantity", "description": "Add to or take from a counted entry's quantity (e.g. -2 when two batteries were used).",
 		"inputSchema": obj(map[string]any{"entry": ref, "delta": integer}, "entry", "delta")},

@@ -5,8 +5,9 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 ("I need an adapter from A to C – what do I have?", "where does this go?").
 
 - **One tree of places**: sites (homes, an office, a storage unit) → places (room, shelf, compartment, drawer) →
-  boxes (containers that move together with their content) → items. Items can contain things too (a toolbox).
-  Places and boxes carry a short description of what belongs there.
+  boxes (containers that move together with their content) → items. Places go into sites or places, boxes into places
+  or boxes, items into places or boxes – nothing sits loose in a site, nothing goes into an item (a toolbox with
+  content is a box). Places and boxes carry a short description of what belongs there.
 - **Items**: name, photos (downscaled and turned upright on the server), category, tags, quantity for counted things
   (screws, batteries), free properties (`connector A` = `USB-C male`), notes. Every change is in the history.
 - **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
