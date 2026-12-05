@@ -54,14 +54,6 @@ CREATE TABLE IF NOT EXISTS standard_aliases (
 	alias_norm TEXT PRIMARY KEY, alias TEXT NOT NULL,
 	standard_id INTEGER NOT NULL REFERENCES standards(id) ON DELETE CASCADE
 );
-CREATE TABLE IF NOT EXISTS ports (
-	id INTEGER PRIMARY KEY,
-	entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
-	standard_id INTEGER NOT NULL REFERENCES standards(id),
-	side TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 1, label TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS ports_entry ON ports(entry_id);
-CREATE INDEX IF NOT EXISTS ports_standard ON ports(standard_id, side);
 `
 
 // NormalizeStandard is the comparison form of a standard's name: lower case, letters and digits only, with "," and
@@ -200,80 +192,46 @@ func cleanPorts(q queryer, in []Port) ([]Port, []int64, error) {
 	return out, ids, nil
 }
 
-// writePorts replaces an entry's ports.
-func writePorts(q queryer, entryID int64, ports []Port, ids []int64) error {
-	if _, err := q.Exec(`DELETE FROM ports WHERE entry_id = ?`, entryID); err != nil {
-		return err
+// entryTypeID returns the type of an item (0 for anything else).
+func entryTypeID(q queryer, entryID int64) (int64, error) {
+	var tid sql.NullInt64
+	err := q.QueryRow(`SELECT type_id FROM entries WHERE id = ?`, entryID).Scan(&tid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
 	}
-	for i, p := range ports {
-		if _, err := q.Exec(`INSERT INTO ports(entry_id, standard_id, side, count, label, pos) VALUES (?,?,?,?,?,?)`,
-			entryID, ids[i], p.Side, p.Count, p.Label, i); err != nil {
-			return err
-		}
-	}
-	return nil
+	return tid.Int64, err
 }
 
-// Ports of an entry.
+// Ports of an entry (an item's ports are its type's).
 func (s *Store) Ports(entryID int64) ([]Port, error) { return loadPorts(s.db, entryID) }
 
 func loadPorts(q queryer, entryID int64) ([]Port, error) {
-	rows, err := q.Query(`SELECT s.name, p.side, p.count, p.label FROM ports p JOIN standards s ON s.id = p.standard_id
-		WHERE p.entry_id = ? ORDER BY p.pos, p.id`, entryID)
-	if err != nil {
-		return nil, err
+	tid, err := entryTypeID(q, entryID)
+	if err != nil || tid == 0 {
+		return []Port{}, err
 	}
-	defer rows.Close()
-	out := []Port{}
-	for rows.Next() {
-		var p Port
-		if err := rows.Scan(&p.Standard, &p.Side, &p.Count, &p.Label); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return loadTypePorts(q, tid)
 }
 
-// SetPorts replaces the ports of an entry.
+// SetPorts replaces the ports of an item's type (they are shared by all items of the type).
 func (s *Store) SetPorts(entryID int64, ports []Port, actor string) ([]Port, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
+	tid, err := entryTypeID(s.db, entryID)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	e, err := getEntry(tx, entryID)
-	if err != nil {
-		return nil, err
-	}
-	if e.Kind != KindItem {
+	if tid == 0 {
 		return nil, userErr("only items have ports")
 	}
-	clean, ids, err := cleanPorts(tx, ports)
-	if err != nil {
+	if _, err := s.UpdateType(tid, TypeInput{Ports: &ports}); err != nil {
 		return nil, err
 	}
-	if err := writePorts(tx, entryID, clean, ids); err != nil {
-		return nil, err
-	}
-	if err := refreshFTS(tx, entryID); err != nil {
-		return nil, err
-	}
-	if err := addEvent(tx, s.unix(), entryID, e.Name, "edited", "ports", actor); err != nil {
-		return nil, err
-	}
-	if clean == nil {
-		clean = []Port{}
-	}
-	return clean, tx.Commit()
+	return s.Ports(entryID)
 }
 
 // Standards lists the known standards (optionally filtered by a query), most used first.
 func (s *Store) Standards(q string) ([]Standard, error) {
 	rows, err := s.db.Query(`SELECT s.id, s.name, s.family, s.neutral,
-		(SELECT COUNT(*) FROM ports p WHERE p.standard_id = s.id),
+		(SELECT COUNT(*) FROM type_ports p WHERE p.standard_id = s.id),
 		COALESCE((SELECT group_concat(alias, '|') FROM standard_aliases a WHERE a.standard_id = s.id), '')
 		FROM standards s`)
 	if err != nil {

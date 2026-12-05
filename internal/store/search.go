@@ -339,6 +339,16 @@ func (s *Store) Suggest(name, category string, tags []string, limit int) ([]Sugg
 			similar[loc] = append(similar[loc], n.part.Name)
 		}
 	}
+	// where other items of the same type are is the strongest hint
+	if tid, err := typeIDByName(s.db, name); err == nil && tid != 0 {
+		ids, err := s.ids(`SELECT id FROM entries WHERE type_id = ?`, tid)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			consider(id, 3)
+		}
+	}
 	if strings.TrimSpace(name) != "" {
 		for _, word := range terms(name) {
 			if utf8.RuneCountInString(word) < 3 {
@@ -432,6 +442,7 @@ func (s *Store) ids(q string, args ...any) ([]int64, error) {
 // Export is a complete JSON backup of the inventory (photos as file names).
 type Export struct {
 	Version int                `json:"version"`
+	Types   []Type             `json:"types"`
 	Entries []Entry            `json:"entries"`
 	Aliases map[string][]Alias `json:"aliases"`
 	Photos  map[string][]Photo `json:"photos"`
@@ -440,7 +451,18 @@ type Export struct {
 
 // ExportAll returns everything.
 func (s *Store) ExportAll() (Export, error) {
-	ex := Export{Version: 1, Aliases: map[string][]Alias{}, Photos: map[string][]Photo{}}
+	ex := Export{Version: 2, Aliases: map[string][]Alias{}, Photos: map[string][]Photo{}}
+	tids, err := s.ids(`SELECT id FROM types ORDER BY id`)
+	if err != nil {
+		return ex, err
+	}
+	for _, id := range tids {
+		t, err := getType(s.db, id)
+		if err != nil {
+			return ex, err
+		}
+		ex.Types = append(ex.Types, t)
+	}
 	rows, err := s.db.Query(`SELECT ` + entryCols + ` FROM entries ORDER BY id`)
 	if err != nil {
 		return ex, err

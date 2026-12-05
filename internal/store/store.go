@@ -156,6 +156,10 @@ func Open(cfg Config) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if err := st.ensureTypes(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
 	if err := st.ensureTokenTable(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)

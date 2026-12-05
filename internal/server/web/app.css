@@ -80,6 +80,16 @@ body { overscroll-behavior: none; }
 .portrow.two-col { grid-template-columns: minmax(0, 1fr) 120px; }
 .porttag { text-decoration: none; }
 .porttag:hover { color: var(--text); border-color: var(--line-hi); }
+.typepick { position: relative; }
+.typeopts { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin-top: 4px; max-height: 320px; overflow-y: auto;
+  background: var(--card-solid); border: 1px solid var(--line-hi); border-radius: var(--r); box-shadow: var(--shadow-sm); }
+.typeopts .li { padding: 8px 12px; }
+.typeopts .li .th { width: 32px; height: 32px; }
+.typeopts .newtype .name { color: var(--muted); }
+.typecard { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); display: flex; flex-direction: column; gap: 4px; }
+.small-text { font-size: 12.5px; }
+.label-sub { color: var(--muted); font-size: 14px; }
+.typefields { border-top: 1px solid var(--line); margin-top: 18px; }
 .parentbox { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); min-height: 42px; }
 .parentbox .p { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .suggest { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }

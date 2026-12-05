@@ -371,6 +371,108 @@ func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// ---- types
+
+func (s *Server) listTypes(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	out, err := s.st.Types(r.URL.Query().Get("q"), limit)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) getType(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	t, err := s.st.GetType(id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, t)
+}
+
+func (s *Server) createType(w http.ResponseWriter, r *http.Request) {
+	var in store.TypeInput
+	if err := decode(r, &in); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	t, err := s.st.CreateType(in)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (s *Server) updateType(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var in store.TypeInput
+	if err := decode(r, &in); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	t, err := s.st.UpdateType(id, in)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, t)
+}
+
+func (s *Server) deleteType(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	if err := s.st.DeleteType(id); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) typeFits(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	t, err := s.st.GetType(id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	out := []store.PortFits{}
+	for _, p := range t.Ports {
+		f, err := s.st.FitsFor(store.Endpoint{Standard: p.Standard, Side: p.Side}, 0)
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		// items of this very type don't fit themselves
+		keep := f[:0]
+		for _, x := range f {
+			if x.TypeID != id {
+				keep = append(keep, x)
+			}
+		}
+		out = append(out, store.PortFits{Port: p, Fits: keep})
+	}
+	writeJSON(w, 200, out)
+}
+
 // ---- in use and loans
 
 func (s *Server) setInUse(w http.ResponseWriter, r *http.Request) {

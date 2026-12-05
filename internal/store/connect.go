@@ -48,9 +48,9 @@ type portRow struct {
 
 // loadPortRows reads every item port.
 func (s *Store) loadPortRows() ([]portRow, error) {
-	rows, err := s.db.Query(`SELECT p.entry_id, st.name, p.side, p.count, p.label FROM ports p
-		JOIN standards st ON st.id = p.standard_id JOIN entries e ON e.id = p.entry_id
-		WHERE e.kind = 'item' ORDER BY p.entry_id, p.pos, p.id`)
+	rows, err := s.db.Query(`SELECT e.id, st.name, p.side, p.count, p.label FROM entries e
+		JOIN type_ports p ON p.type_id = e.type_id JOIN standards st ON st.id = p.standard_id
+		WHERE e.kind = 'item' ORDER BY e.id, p.pos, p.id`)
 	if err != nil {
 		return nil, err
 	}

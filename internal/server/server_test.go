@@ -275,7 +275,7 @@ func TestAPITokens(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(body), &lst)
-	if len(lst.Result.Tools) != 11 {
+	if len(lst.Result.Tools) != 13 {
 		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
 	}
 	for _, tl := range lst.Result.Tools {
@@ -332,6 +332,23 @@ func TestAPITokens(t *testing.T) {
 	}
 	if r, b := do(t, ts, req{path: "/api/loans", user: me}); r.StatusCode != 200 || strings.TrimSpace(b) != "[]" {
 		t.Fatal("loans after return", b)
+	}
+	// types: two items of one type via MCP, found by description
+	call(rw, `{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","type":"Raspberry Pi 5","label":"home server","parent":"2","description":"single board computer"}}}`)
+	_, body = call(rw, `{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","type":"raspberry pi 5","parent":"2"}}}`)
+	if !strings.Contains(body, "added") {
+		t.Fatal("second pi", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"search_types","arguments":{"query":"board computer"}}}`)
+	if !strings.Contains(body, "Raspberry Pi 5") || !strings.Contains(body, `\"items\": 2`) {
+		t.Fatal("search_types", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"get_type","arguments":{"type":"Raspberry Pi 5"}}}`)
+	if !strings.Contains(body, "home server") {
+		t.Fatal("get_type", body)
+	}
+	if r, b := do(t, ts, req{path: "/api/types?q=raspbery", user: me}); r.StatusCode != 200 || !strings.Contains(b, "Raspberry Pi 5") {
+		t.Fatal("api types", b)
 	}
 	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	if !strings.Contains(body, `"actor":"token:agent write"`) {

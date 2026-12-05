@@ -25,6 +25,12 @@ place or another box; items into a place or a box. Nothing goes into an item, an
 is marked "direct" (itself one place, e.g. a car). Boxes and places often have a code
 printed on a label (e.g. "W-0042" or a number the user wrote on the box) – codes work wherever an id is asked for.
 
+Items and types: every item is an instance of a type ("Raspberry Pi 5"); the type holds name, category, tags,
+description, unit, properties and ports, shared by all its items; each item has its own place, optional label
+("home server"), quantity, code, notes, photos, status and loans. When adding an item, look for an existing type first
+(search_types – it matches descriptions and typos too) and reuse it; only invent a new type name when nothing fits.
+Changing shared fields (update_type, or those fields in update_entry) changes them for all items of the type.
+
 Finding things: search_inventory (substring + typo tolerant), then get_entry for details, the full location path and
 contents. To solve a problem ("I need an adapter from A to C"), search for the relevant parts (cables, adapters,
 connectors), read their properties, and combine what exists; say exactly where each part is.
@@ -102,10 +108,21 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"below": ref})},
 	{"name": "suggest_location", "description": "Places that already hold things similar to a new one (same words in the name, same category, shared tags), best first.",
 		"inputSchema": obj(map[string]any{"name": str, "category": str, "tags": map[string]any{"type": "array", "items": str}}, "name")},
-	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent: a place goes directly into a site, a box into a place or box, an item into a place or box. Only after the user agreed to the place.",
-		"inputSchema": obj(withFields(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"site", "place", "box", "item"}}, "parent": ref}), "kind", "name")},
-	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). properties replaces all properties; code \"\" removes the code.",
-		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}}}), "entry")},
+	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent: a place goes directly into a site, a box into a place or box, an item into a place or box. Items: give type (an existing type's id or name – reused – or a new name, then the shared fields describe the new type) and optionally label. Only after the user agreed to the place.",
+		"inputSchema": obj(withFields(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"site", "place", "box", "item"}}, "parent": ref,
+			"type":  map[string]any{"type": "string", "description": "items: type id or name (existing types are reused, new names create a type)"},
+			"label": map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""}}), "kind")},
+	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). For items, name/category/tags/description/unit/properties/ports belong to the type and change for all its items; label, quantity, code, notes are the item's own; type switches the item to another (or a new) type. properties replaces all properties; code \"\" removes the code.",
+		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}},
+			"type": map[string]any{"type": "string", "description": "items: switch to this type (id or name)"}, "label": str}), "entry")},
+	{"name": "search_types", "description": "Find item types by name, category, tags, description, properties or ports (substrings, typos tolerated); empty query = most used. Shows how many items each type has and where.",
+		"inputSchema": obj(map[string]any{"query": str, "limit": integer})},
+	{"name": "get_type", "description": "One type with its shared fields and all its items (location, label, status).",
+		"inputSchema": obj(map[string]any{"type": map[string]any{"type": "string", "description": "type id or name"}}, "type")},
+	{"name": "update_type", "description": "Change shared fields of a type – for all its items (only the given ones).",
+		"inputSchema": obj(map[string]any{"type": map[string]any{"type": "string", "description": "type id or name"}, "name": str, "category": str,
+			"tags": map[string]any{"type": "array", "items": str}, "description": str, "unit": str,
+			"properties": entryFields["properties"], "ports": entryFields["ports"]}, "type")},
 	{"name": "move_entry", "description": "Move an entry (with everything inside it) somewhere else – same nesting rules as add_entry.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": ref}, "entry", "to")},
 	{"name": "adjust_quantity", "description": "Add to or take from a counted entry's quantity (e.g. -2 when two batteries were used).",
@@ -140,6 +157,7 @@ var readTools = map[string]bool{
 	"search_inventory": true, "get_entry": true, "list_children": true, "list_locations": true,
 	"suggest_location": true, "get_photos": true, "recent_changes": true,
 	"find_connection": true, "what_fits": true, "list_standards": true, "list_loans": true,
+	"search_types": true, "get_type": true,
 }
 
 // toolsFor returns the tools a caller with this scope may use.
@@ -181,6 +199,8 @@ type mcpSummary struct {
 	ID       int64  `json:"id"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
+	Label    string `json:"label,omitempty"`
+	TypeID   int64  `json:"type_id,omitempty"`
 	Code     string `json:"code,omitempty"`
 	Category string `json:"category,omitempty"`
 	Quantity *int64 `json:"quantity,omitempty"`
@@ -217,7 +237,7 @@ func statusText(x store.Summary) (inUse, lent string) {
 
 func summarize(x store.Summary) mcpSummary {
 	u, l := statusText(x)
-	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Code: x.Code, Category: x.Category, Quantity: x.Quantity,
+	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Label: x.Label, TypeID: x.TypeID, Code: x.Code, Category: x.Category, Quantity: x.Quantity,
 		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != "", InUse: u, LentOut: l}
 }
 
@@ -376,6 +396,27 @@ func (a args) props() ([]store.Prop, bool) {
 	return nil, false
 }
 
+// typeRef resolves a type by id or (normalised) name.
+func (s *Server) typeRef(v string) (int64, bool) {
+	v = strings.TrimSpace(v)
+	var id int64
+	if _, err := fmt.Sscan(v, &id); err == nil && id > 0 && strings.Trim(v, "0123456789") == "" {
+		if _, err := s.st.GetType(id); err == nil {
+			return id, true
+		}
+	}
+	ts, err := s.st.Types(v, 50)
+	if err != nil {
+		return 0, false
+	}
+	for _, t := range ts {
+		if store.NormalizeTypeName(t.Name) == store.NormalizeTypeName(v) {
+			return t.ID, true
+		}
+	}
+	return 0, false
+}
+
 // resolve turns an id or a code into an entry id.
 func (s *Server) resolve(a args, k string) (int64, error) {
 	v, ok := a.str(k)
@@ -440,7 +481,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		for _, p := range f.Props {
 			props[p.K] = p.V
 		}
-		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "code": f.Code, "extra_codes": aliases,
+		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "type_id": f.TypeID, "label": f.Label, "code": f.Code, "extra_codes": aliases,
 			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
 			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
 			"in_use": f.InUse, "in_use_note": f.UseNote, "open_loans": f.Loans,
@@ -512,6 +553,14 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		var e store.NewEntry
 		e.Kind, _ = a.str("kind")
 		e.Name, _ = a.str("name")
+		e.Label, _ = a.str("label")
+		if tv, ok := a.str("type"); ok && strings.TrimSpace(tv) != "" {
+			if tid, ok := s.typeRef(tv); ok {
+				e.TypeID = &tid
+			} else {
+				e.Name = tv
+			}
+		}
 		if _, ok := a.str("parent"); ok {
 			id, err := s.resolve(a, "parent")
 			if err != nil {
@@ -551,6 +600,14 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		p.Name, p.Code, p.Category, p.Unit = strField("name"), strField("code"), strField("category"), strField("unit")
 		p.Description, p.Notes, p.Kind = strField("description"), strField("notes"), strField("kind")
+		p.Label = strField("label")
+		if tv, ok := a.str("type"); ok && strings.TrimSpace(tv) != "" {
+			if tid, ok := s.typeRef(tv); ok {
+				p.TypeID = &tid
+			} else {
+				p.TypeName = &tv
+			}
+		}
 		if t, ok := a.strs("tags"); ok {
 			p.Tags = &t
 		}
@@ -788,6 +845,78 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			out = append(out, row{l.ID, summarize(*l.Entry), l.Holder, l.Quantity, time.Unix(l.Since, 0).Format("2006-01-02"), l.Due, l.Overdue, l.Note})
 		}
 		return jsonResult(out), nil
+	case "search_types":
+		q, _ := a.str("query")
+		limit, _ := a.num("limit")
+		ts, err := s.st.Types(q, int(limit))
+		if err != nil {
+			return nil, err
+		}
+		if len(ts) == 0 {
+			return textResult("no type matches "+q, false), nil
+		}
+		type row struct {
+			ID       int64    `json:"type_id"`
+			Name     string   `json:"name"`
+			Category string   `json:"category,omitempty"`
+			Items    int      `json:"items"`
+			Units    int64    `json:"units"`
+			Where    []string `json:"where,omitempty"`
+			Desc     string   `json:"description,omitempty"`
+		}
+		out := []row{}
+		for _, t := range ts {
+			out = append(out, row{t.ID, t.Name, t.Category, t.Instances, t.Units, t.Where, t.Description})
+		}
+		return jsonResult(out), nil
+	case "get_type":
+		tv, _ := a.str("type")
+		tid, ok := s.typeRef(tv)
+		if !ok {
+			return nil, &store.UserError{Msg: fmt.Sprintf("no type %q", tv)}
+		}
+		t, err := s.st.GetType(tid)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]mcpSummary, 0, len(t.Items))
+		for _, x := range t.Items {
+			items = append(items, summarize(x))
+		}
+		props := map[string]string{}
+		for _, p := range t.Props {
+			props[p.K] = p.V
+		}
+		return jsonResult(map[string]any{"type_id": t.ID, "name": t.Name, "category": t.Category, "tags": t.Tags, "description": t.Description,
+			"unit": t.Unit, "properties": props, "ports": t.Ports, "items": items}), nil
+	case "update_type":
+		tv, _ := a.str("type")
+		tid, ok := s.typeRef(tv)
+		if !ok {
+			return nil, &store.UserError{Msg: fmt.Sprintf("no type %q", tv)}
+		}
+		var in store.TypeInput
+		strField := func(k string) *string {
+			if v, ok := a.str(k); ok {
+				return &v
+			}
+			return nil
+		}
+		in.Name, in.Category, in.Description, in.Unit = strField("name"), strField("category"), strField("description"), strField("unit")
+		if t, ok := a.strs("tags"); ok {
+			in.Tags = &t
+		}
+		if pr, ok := a.props(); ok {
+			in.Props = &pr
+		}
+		if po, ok := a.ports(); ok {
+			in.Ports = &po
+		}
+		t, err := s.st.UpdateType(tid, in)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(fmt.Sprintf("type %q updated (for all its items)", t.Name), false), nil
 	case "list_standards":
 		q, _ := a.str("query")
 		sts, err := s.st.Standards(q)

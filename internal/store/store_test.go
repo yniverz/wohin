@@ -436,3 +436,93 @@ func TestDirectSite(t *testing.T) {
 		t.Fatalf("summaries %+v", sites)
 	}
 }
+
+func TestTypes(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Living room", &home.ID, nil)
+	office := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	pi1, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "Raspberry Pi 5", ParentID: &room.ID, Label: "home server",
+		Category: "Computer", Description: "single board computer 8 GB", Ports: []Port{{Standard: "USB-C", Side: SideSocket}, {Standard: "Micro-HDMI", Side: SideSocket, Count: 2}}}}, "t")
+	if err != nil || pi1.TypeID == nil || pi1.Label != "home server" || len(pi1.Ports) != 2 {
+		t.Fatalf("%+v %v", pi1, err)
+	}
+	// same name (other spelling) → same type; its fields come from the type
+	pi2 := mk(t, s, KindItem, " raspberry  pi 5 ", &office.ID, nil)
+	if pi2.TypeID == nil || *pi2.TypeID != *pi1.TypeID || pi2.Name != "Raspberry Pi 5" || pi2.Description != "single board computer 8 GB" {
+		t.Fatalf("second instance %+v", pi2)
+	}
+	// by type id, no name needed
+	tid := *pi1.TypeID
+	pi3, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, TypeID: &tid, ParentID: &office.ID}}, "t")
+	if err != nil || pi3.Name != "Raspberry Pi 5" {
+		t.Fatal(pi3, err)
+	}
+	// editing shared fields through one item changes the type for all
+	cat := "SBC"
+	if _, err := s.Update(pi2.ID, Patch{Category: &cat}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := s.Get(pi1.ID); e.Category != "SBC" {
+		t.Fatalf("category not shared: %+v", e)
+	}
+	// label is per item
+	lbl := "spare"
+	if _, err := s.Update(pi3.ID, Patch{Label: &lbl}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := s.Get(pi1.ID); e.Label != "home server" {
+		t.Fatal("label leaked")
+	}
+	// type page
+	full, err := s.GetType(tid)
+	if err != nil || full.Instances != 3 || len(full.Items) != 3 || full.Category != "SBC" || len(full.Ports) != 2 {
+		t.Fatalf("type %+v %v", full, err)
+	}
+	// type search: by description and by typo, and items are found by type text and label
+	for _, q := range []string{"board computer", "raspbery", "sbc", "micro-hdmi"} {
+		ts, _ := s.Types(q, 10)
+		if len(ts) == 0 || ts[0].ID != tid {
+			t.Errorf("types %q: %+v", q, ts)
+		}
+	}
+	if ts, _ := s.Types("zzz", 10); len(ts) != 0 {
+		t.Errorf("nonsense matched %+v", ts)
+	}
+	if hits, _ := s.Search("home server", "", 10); len(hits) == 0 || hits[0].ID != pi1.ID {
+		t.Errorf("label search %+v", hits)
+	}
+	if hits, _ := s.Search("board computer", "", 10); len(hits) != 3 {
+		t.Errorf("type text search %+v", hits)
+	}
+	// renaming the type renames all items (lists, search)
+	nn := "Raspberry Pi 5 8GB"
+	if _, err := s.UpdateType(tid, TypeInput{Name: &nn}); err != nil {
+		t.Fatal(err)
+	}
+	if kids, _ := s.Children(&office.ID); kids[0].Name != nn {
+		t.Fatalf("rename not synced %+v", kids)
+	}
+	// switch an item to another (new) type
+	other := "Raspberry Pi 4"
+	if e, err := s.Update(pi3.ID, Patch{TypeName: &other}, "t"); err != nil || e.Name != other || *e.TypeID == tid {
+		t.Fatalf("switch %+v %v", e, err)
+	}
+	if err := s.DeleteType(tid); err == nil {
+		t.Fatal("deleted a type with items")
+	}
+	// item → box keeps the type's fields as its own, box → item gets a type
+	k := KindBox
+	b, err := s.Update(pi2.ID, Patch{Kind: &k}, "t")
+	if err != nil || b.TypeID != nil || b.Category != "SBC" {
+		t.Fatalf("to box %+v %v", b, err)
+	}
+	k = KindItem
+	it, err := s.Update(pi2.ID, Patch{Kind: &k}, "t")
+	if err != nil || it.TypeID == nil || *it.TypeID != tid {
+		t.Fatalf("back to item %+v %v", it, err)
+	}
+	// connections use the type's ports for every instance
+	conns, _ := s.FindConnection(Endpoint{"Micro-HDMI", SidePlug}, Endpoint{"Micro-HDMI", SidePlug}, ConnectOptions{})
+	_ = conns // no cables yet – just must not fail
+}

@@ -9,8 +9,11 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   or other boxes (a shelf compartment is a box in a box), items into places or boxes – nothing sits loose in a site, nothing goes into an item (a toolbox with
   content is a box). A site can be marked as itself one place (a car): boxes and items then go straight into it.
   Places and boxes carry a short description of what belongs there.
-- **Items**: name, photos (downscaled and turned upright on the server), category, tags, quantity for counted things
-  (screws, batteries), free properties (`connector A` = `USB-C male`), notes. Every change is in the history.
+- **Items and types**: every item is an instance of a *type* ("Raspberry Pi 5") that holds what all of them share –
+  name, category, tags, description, unit, free properties, ports. Each item has its own place, optional label
+  ("home server"), quantity for counted things, code, notes, photos (downscaled and turned upright on the server),
+  status and loans. "What is it?" searches existing types by name, description, properties and typos, or creates a
+  new one. Every change is in the history.
 - **Ports – how things fit together**: an item can have ports, each a standard (USB-C, HDMI, AA, E27, M4, PH2,
   GEKA, Canon RF …) plus a side – *plug* (goes into something: male connector, battery, bit, external thread),
   *socket* (takes something: female connector, battery compartment, screw head, internal thread) or *neutral*
@@ -35,7 +38,7 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
   suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
-  mark in use, lend, return, list loans, delete (empty entries only), photos, recent changes.
+  mark in use, lend, return, list loans, search/get/update types, delete (empty entries only), photos, recent changes.
 
 ## Run
 
@@ -76,7 +79,7 @@ Connector URL: `https://<your wohin>/mcp`.
 `POST /api/tokens` with `{"name": "…", "scope": "read" | "write", "expires_days": 0}` (same auth as the UI: proxy key,
 signed-in user, header `X-Wohin: 1`). The response carries the token once (`wht_…`); send it as
 `Authorization: Bearer <token>` to `/mcp`. Read-only tokens only see and may only call the read tools (search, get,
-list, locations, suggestions, connections, what fits, standards, loans, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
+list, locations, suggestions, connections, what fits, standards, loans, types, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
 can be revoked under Settings (`DELETE /api/tokens/<id>`).
 
 Connected clients are listed (and can be disconnected) under Settings. Only hashes of tokens are stored; access tokens

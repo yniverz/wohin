@@ -56,6 +56,12 @@ const T = {
   lendNote: ['Notiz (optional)', 'Note (optional)'], giveBack: ['Zurückgeben', 'Return'], lentTo: ['an', 'to'], until: ['bis', 'until'], sinceW: ['seit', 'since'],
   overdue: ['überfällig', 'overdue'], away: ['Unterwegs', 'Out'], avail: ['verfügbar', 'available'], busyHint: ['belegt', 'busy'],
   direct: ['Standort ist selbst ein Ort (z. B. Auto): Kisten und Gegenstände direkt hinein, ohne Orte', 'The site is itself one place (e.g. a car): boxes and items go straight in, no places'],
+  whatIsIt: ['Was ist es?', 'What is it?'], typePh: ['Tippen zum Suchen – Name, Beschreibung, Eigenschaft …', 'Type to search – name, description, property …'],
+  newTypeNamed: ['Neuer Typ', 'New type'], labelPh: ['Bezeichnung (optional), z. B. Home-Server', 'Label (optional), e.g. home server'],
+  typeT: ['Typ', 'Type'], types: ['Typen', 'Types'], viewType: ['Typ ansehen', 'View type'], editType: ['Typ bearbeiten', 'Edit type'],
+  addInstance: ['Noch eins davon', 'Add another of these'], instances: ['Exemplare', 'Items'], sharedHint: ['Gilt für alle Exemplare dieses Typs.', 'Applies to every item of this type.'],
+  typeFields: ['Angaben zum neuen Typ (für alle Exemplare)', 'About the new type (shared by all its items)'], noInstances: ['Noch keine Exemplare.', 'No items yet.'],
+  allTypes: ['Alle Typen', 'All types'], typeCount: ['Typen', 'types'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -167,7 +173,7 @@ function entryRow(x, opts) {
   const attrs = { class: 'li' + (opts.pick ? ' pick' : ''), href: opts.pick ? null : '#/e/' + x.id };
   if (opts.pick) { attrs.onclick = () => opts.pick(x); attrs.role = 'button'; attrs.tabindex = '0'; }
   return h(opts.pick ? 'div' : 'a', attrs, thumb(x),
-    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), sub.length ? h('span', { class: 'sub', text: sub.join(' · ') }) : null),
+    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name + (x.label ? ' · ' + x.label : '') }), sub.length ? h('span', { class: 'sub', text: sub.join(' · ') }) : null),
     side);
 }
 
@@ -217,7 +223,10 @@ async function route() {
       case undefined: return await home();
       case 's': return await searchView(parts.slice(1).join('/'));
       case 'e': return await entryView(+parts[1]);
-      case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code') });
+      case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code'), type: params.get('type') });
+      case 't': return await typeView(+parts[1]);
+      case 'edit-type': return await typeEditView(+parts[1]);
+      case 'types': return await typesView();
       case 'edit': return await formView({ id: +parts[1] });
       case 'code': return await codeView(parts.slice(1).join('/'));
       case 'labels': return await labelsView();
@@ -239,7 +248,8 @@ function render(...kids) {
 async function home() {
   const [sites, hist, stats, loans] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans')]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
-    h('span', { class: 'meta', text: `${stats.item} ${t('item')} · ${stats.box} ${t('box')} · ${stats.place} ${t('place')}` }));
+    h('span', { class: 'meta', text: `${stats.item} ${t('item')} · ${stats.box} ${t('box')} · ${stats.place} ${t('place')}` }),
+    h('a', { class: 'btn small ghost', href: '#/types', text: t('types') }));
   const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
   if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
   const foot = h('div', { class: 'panel-foot' }, h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
@@ -281,11 +291,15 @@ function setupSearch() {
 
 async function searchView(q) {
   if ($('q').value !== q) $('q').value = q;
-  const hits = await api('GET', '/api/search?q=' + encodeURIComponent(q));
+  const [hits, types] = await Promise.all([api('GET', '/api/search?q=' + encodeURIComponent(q)), api('GET', '/api/types?limit=6&q=' + encodeURIComponent(q))]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: '„' + q + '“' }), h('span', { class: 'spacer' }), h('span', { class: 'meta', text: hits.length + ' ' + t('results') }));
   const list = h('div', { class: 'list' }, hits.map((x) => entryRow(x, { showPath: true })));
   if (!hits.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
-  render(panel(head, list));
+  const kids = [];
+  if (types.length) kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('types') }), h('span', { class: 'spacer' }), h('a', { class: 'btn small ghost', href: '#/types', text: t('allTypes') })),
+    h('div', { class: 'list' }, types.map(typeRow))));
+  kids.push(panel(head, list));
+  render(...kids);
 }
 
 // ---------- entry
@@ -294,6 +308,7 @@ async function entryView(id) {
   document.title = e.name + ' – ' + document.body.dataset.title;
   const title = h('div', { class: 'title' }, h('h2', { text: e.name }), e.code ? h('span', { class: 'codetag', text: e.code }) : null,
     h('span', { class: 'badge', text: t(e.kind) }));
+  if (e.label) title.append(h('span', { class: 'label-sub', text: e.label }));
   const head = h('div', { class: 'ehead' });
   head.append(crumbs(e.path));
   head.append(title);
@@ -333,6 +348,7 @@ async function entryView(id) {
   const photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => uploadPhotos(id, photoInput.files, photos) });
   const actions = h('div', { class: 'actions' },
     h('a', { class: 'btn small', href: '#/edit/' + id, text: t('edit') }),
+    e.type_id ? h('a', { class: 'btn small', href: '#/t/' + e.type_id, text: t('typeT') }) : null,
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => labelDialog(e), text: t('label') }) : null,
@@ -590,8 +606,14 @@ function sideSelect(value) {
 
 async function formView(o) {
   const editing = !!o.id;
-  const e = editing ? await api('GET', '/api/entries/' + o.id) : { kind: o.kind, name: '', code: o.code || '', category: '', tags: [], quantity: null, unit: '', props: [], notes: '', description: '', path: [] };
+  const e = editing ? await api('GET', '/api/entries/' + o.id) : { kind: o.kind, name: '', label: '', code: o.code || '', category: '', tags: [], quantity: null, unit: '', props: [], notes: '', description: '', path: [] };
   if (!KIND[e.kind]) throw new Error('unknown kind');
+  const isItem = e.kind === 'item';
+  // items are instances of a type: the selected existing type, or a new one described by the type fields
+  let selType = null;
+  if (isItem && editing && e.type_id) selType = await api('GET', '/api/types/' + e.type_id);
+  if (isItem && !editing && o.type) selType = await api('GET', '/api/types/' + o.type).catch(() => null);
+  if (selType) e.name = selType.name;
   const voc = await getVocab();
   let parent = null; // {id, name, path}
   if (!editing && o.parent) {
@@ -615,10 +637,11 @@ async function formView(o) {
   f.unit = h('input', { value: e.unit || '', placeholder: DE ? 'Stk., m …' : 'pcs, m …', maxlength: '20' });
   f.description = h('textarea', { rows: '2' }); f.description.value = e.description || '';
   f.notes = h('textarea', { rows: '2' }); f.notes.value = e.notes || '';
+  f.label = h('input', { value: e.label || '', autocomplete: 'off', maxlength: '80', placeholder: t('labelPh') });
   f.direct = h('input', { type: 'checkbox', checked: !!e.direct });
   f.kind = h('select', {}, ['place', 'box', 'item'].map((k) => h('option', { value: k, text: t(k), selected: k === e.kind })));
 
-  const qtyFields = h('div', { class: 'qtyrow' }, field(t('quantity'), f.quantity), field(t('unit'), f.unit));
+  const qtyFields = h('div', { class: 'qtyrow' }, field(t('quantity'), f.quantity));
   const qtyBox = h('div', {}, h('label', { class: 'check' }, f.counted, t('counted')), qtyFields);
   const syncQty = () => { qtyFields.hidden = !f.counted.checked; };
   f.counted.addEventListener('change', syncQty);
@@ -695,7 +718,56 @@ async function formView(o) {
   if (!editing) {
     form.append(h('div', { class: 'photopick filepick' }, h('label', { class: 'btn' }, t('photo'), camera), previews));
   }
-  form.append(field(t('name'), f.name));
+  // type picker ("what is it?") for items: searches types by name, description, properties, typos – or a new type
+  const typeSection = h('div', { class: 'typefields' });
+  const typeCard = h('div', { class: 'typecard' });
+  const typeOpts = h('div', { class: 'typeopts list' });
+  typeOpts.hidden = true;
+  const showType = () => {
+    typeCard.replaceChildren();
+    typeCard.hidden = !selType;
+    typeSection.hidden = !!selType || editing;
+    if (!selType) return;
+    const bits = [selType.category, (selType.ports || []).map(portLabel).join(', '), selType.unit].filter(Boolean).join(' · ');
+    typeCard.append(h('div', { class: 'row' }, h('span', { class: 'badge', text: t('typeT') }), h('b', { text: selType.name }),
+      h('span', { class: 'spacer' }), h('a', { class: 'small btn ghost', href: '#/t/' + selType.id, text: t('viewType') })));
+    if (bits) typeCard.append(h('div', { class: 'meta', text: bits }));
+    if (selType.description) typeCard.append(h('div', { class: 'muted small-text', text: selType.description }));
+  };
+  let typeTimer = 0, lastTypes = [];
+  const pickType = (x) => { selType = x; f.name.value = x ? x.name : f.name.value; typeOpts.hidden = true; showType(); loadSug(); };
+  const loadTypes = () => {
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(async () => {
+      const q = f.name.value.trim();
+      try { lastTypes = await api('GET', '/api/types?limit=8&q=' + encodeURIComponent(q)); } catch (_) { lastTypes = []; }
+      typeOpts.replaceChildren();
+      for (const x of lastTypes) {
+        const sub = [x.category, x.instances ? x.instances + '× ' + (x.where || [])[0] : t('noInstances')].filter(Boolean).join(' · ');
+        typeOpts.append(h('div', { class: 'li pick', role: 'button', tabindex: '0', onmousedown: (ev) => { ev.preventDefault(); pickType(x); } },
+          thumb({ thumb: x.thumb, kind: 'item' }), h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), h('span', { class: 'sub', text: sub }))));
+      }
+      if (q && !lastTypes.some((x) => x.name.toLowerCase() === q.toLowerCase()) && !editing) {
+        typeOpts.append(h('div', { class: 'li pick newtype', role: 'button', tabindex: '0', onmousedown: (ev) => { ev.preventDefault(); pickType(null); f.category.focus(); } },
+          h('span', { class: 'main' }, h('span', { class: 'name', text: '+ ' + t('newTypeNamed') + ': „' + q + '“' }))));
+      }
+      typeOpts.hidden = !typeOpts.children.length || document.activeElement !== f.name;
+    }, 180);
+  };
+  if (isItem) {
+    f.name.placeholder = t('typePh');
+    f.name.setAttribute('autocomplete', 'off');
+    f.name.addEventListener('input', () => {
+      if (selType && f.name.value.trim().toLowerCase() !== selType.name.toLowerCase()) { selType = null; showType(); }
+      loadTypes();
+    });
+    f.name.addEventListener('focus', loadTypes);
+    f.name.addEventListener('blur', () => setTimeout(() => { typeOpts.hidden = true; }, 150));
+    form.append(h('div', { class: 'field typepick' }, h('label', { text: t('whatIsIt') }), f.name, typeOpts), typeCard);
+    form.append(field(t('labelPh').split(' (')[0], f.label));
+  } else {
+    form.append(field(t('name'), f.name));
+  }
   if (!editing && e.kind !== 'site') {
     form.append(h('div', { class: 'field' }, h('label', { text: t('where') }), h('div', { class: 'parentbox' }, parentText, h('button', { type: 'button', class: 'small', text: t('choose'), onclick: choose })), sugBox));
   }
@@ -703,12 +775,19 @@ async function formView(o) {
   if (e.kind !== 'site') form.append(field(e.kind === 'box' ? t('ownCode') : t('codeOpt'), f.code));
   if (e.kind === 'site') form.append(h('label', { class: 'check field' }, f.direct, t('direct')));
   if (isLoc) form.append(field(t('description'), f.description));
-  if (e.kind === 'item' || e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
-  if (e.kind === 'item') form.append(h('div', { class: 'field' }, qtyBox));
-  if (e.kind === 'item') form.append(h('div', { class: 'field' }, h('label', { text: t('ports') }), standardsList('stdl', stds), ports,
-    h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => addPort().focus() }), h('p', { class: 'meta', text: t('portsHint') })));
-  if (e.kind === 'item') form.append(h('div', { class: 'field' }, h('label', { text: t('props') }), props, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => addProp() })));
-  if (e.kind === 'item') form.append(field(t('descItem'), f.description));
+  if (e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
+  if (isItem) form.append(h('div', { class: 'field' }, qtyBox));
+  if (isItem) {
+    typeSection.append(h('h3', { class: 'field', text: t('typeFields') }),
+      h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)),
+      field(t('unit'), f.unit),
+      field(t('descItem'), f.description),
+      h('div', { class: 'field' }, h('label', { text: t('ports') }), standardsList('stdl', stds), ports,
+        h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => addPort().focus() }), h('p', { class: 'meta', text: t('portsHint') })),
+      h('div', { class: 'field' }, h('label', { text: t('props') }), props, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => addProp() })));
+    form.append(typeSection);
+    showType();
+  }
   form.append(field(t('notes'), f.notes));
 
   const collect = () => {
@@ -718,25 +797,38 @@ async function formView(o) {
       body.category = f.category.value;
       body.tags = f.tags.value.split(',').map((x) => x.trim()).filter(Boolean);
     }
-    if (e.kind === 'item') {
-      body.props = Array.from(props.children).map((r) => { const [k, v] = r.querySelectorAll('input'); return { k: k.value, v: v.value }; }).filter((p) => p.k || p.v);
-      body.ports = Array.from(ports.children).map((r) => {
-        const [std, cnt] = r.querySelectorAll('input');
-        return { standard: std.value.trim(), side: r.querySelector('select').value, count: Math.max(1, parseInt(cnt.value || '1', 10)) };
-      }).filter((p) => p.standard);
-      if (f.counted.checked) body.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
-      body.unit = f.counted.checked ? f.unit.value : '';
+    if (isItem) {
+      const item = { label: f.label.value, notes: f.notes.value, code: f.code.value.trim() };
+      if (f.counted.checked) item.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
+      const typed = f.name.value.trim();
+      if (selType && selType.name.toLowerCase() === typed.toLowerCase()) {
+        if (!editing || selType.id !== e.type_id) item.type_id = selType.id;
+      } else if (editing) {
+        if (typed.toLowerCase() !== (e.name || '').toLowerCase()) item.type_name = typed;
+      } else {
+        // a new type, described here (or an existing one with this exact name – the server reuses it)
+        Object.assign(item, { name: typed, category: f.category.value, description: f.description.value, unit: f.unit.value,
+          tags: f.tags.value.split(',').map((x) => x.trim()).filter(Boolean) });
+        item.props = Array.from(props.children).map((r) => { const [k, v] = r.querySelectorAll('input'); return { k: k.value, v: v.value }; }).filter((p) => p.k || p.v);
+        item.ports = Array.from(ports.children).map((r) => {
+          const [std, cnt] = r.querySelectorAll('input');
+          return { standard: std.value.trim(), side: r.querySelector('select').value, count: Math.max(1, parseInt(cnt.value || '1', 10)) };
+        }).filter((p) => p.standard);
+      }
+      item.name = item.name || typed;
+      return item;
     }
     return body;
   };
   const save = async (again) => {
     const body = collect();
     if (!body.name.trim()) { f.name.focus(); return; }
+    if (isItem && (body.type_id || editing)) delete body.name; // the type carries the name
     try {
       let id;
       if (editing) {
         const patch = Object.assign({}, body);
-        if (e.kind === 'item' && !f.counted.checked) { patch.counted = false; delete patch.quantity; }
+        if (isItem && !f.counted.checked) { patch.counted = false; delete patch.quantity; }
         if (e.kind !== 'site') patch.kind = f.kind.value;
         if (e.kind === 'site') delete patch.code;
         const x = await api('PATCH', '/api/entries/' + e.id, patch);
@@ -752,6 +844,7 @@ async function formView(o) {
       vocab = null; standardsCache = null;
       toast(t('saved'));
       if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}&t=${Date.now()}`; return; }
+      if (isItem && !editing && selType === null && o.backToType) { location.hash = '#/t/' + o.backToType; return; }
       location.hash = '#/e/' + id;
     } catch (err) { fail(err); }
   };
@@ -764,6 +857,135 @@ async function formView(o) {
   form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'file') { ev.preventDefault(); save(false); } });
   if (!editing) setTimeout(() => f.name.focus(), 50);
   loadSug();
+}
+
+// ---------- types
+function typeRow(x) {
+  const sub = [x.category, x.instances ? x.instances + '× · ' + (x.where || []).join(' / ') : t('noInstances')].filter(Boolean).join(' · ');
+  return h('a', { class: 'li', href: '#/t/' + x.id }, thumb({ thumb: x.thumb, kind: 'item' }),
+    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), h('span', { class: 'sub', text: sub })),
+    h('span', { class: 'side' }, x.units > x.instances ? h('span', { class: 'meta', text: x.units + (x.unit ? ' ' + x.unit : '') }) : null, h('span', { class: 'badge', text: t('typeT') })));
+}
+
+async function typesView() {
+  const filter = h('input', { type: 'search', placeholder: t('filter'), autocomplete: 'off', 'aria-label': t('filter') });
+  const list = h('div', { class: 'list' });
+  let timer = 0;
+  const load = async () => {
+    const ts = await api('GET', '/api/types?limit=100&q=' + encodeURIComponent(filter.value.trim()));
+    list.replaceChildren(...ts.map(typeRow));
+    if (!ts.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
+  };
+  filter.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 200); });
+  render(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('types') }), h('span', { class: 'spacer' }), filter), list));
+  await load();
+}
+
+async function typeView(id) {
+  const x = await api('GET', '/api/types/' + id);
+  document.title = x.name + ' – ' + document.body.dataset.title;
+  const head = h('div', { class: 'ehead' }, h('div', { class: 'crumbs' }, h('a', { href: '#/types', text: t('types') })),
+    h('div', { class: 'title' }, h('h2', { text: x.name }), h('span', { class: 'badge', text: t('typeT') }),
+      h('span', { class: 'meta', text: `${x.instances} ${t('instances')}${x.units > x.instances ? ' · ' + x.units + (x.unit ? ' ' + x.unit : '') : ''}` })));
+  const info = [];
+  if (x.category) info.push(h('span', { class: 'tag', text: x.category }));
+  for (const tg of x.tags) info.push(h('span', { class: 'tag', text: '#' + tg }));
+  if (info.length) head.append(h('div', { class: 'row' }, info));
+  if (x.description) head.append(h('p', { class: 'desc', text: x.description }));
+  if (x.props.length) head.append(h('table', { class: 'kv' }, x.props.map((p) => h('tr', {}, h('td', { text: p.k }), h('td', { text: p.v })))));
+  if (x.ports.length) head.append(h('div', { class: 'row' }, h('span', { class: 'meta', text: t('ports') + ':' }),
+    x.ports.map((p) => h('a', { class: 'tag porttag', href: `#/connect?fs=${encodeURIComponent(p.standard)}&fd=${p.side}`, text: portLabel(p) }))));
+  head.append(h('div', { class: 'actions' },
+    h('a', { class: 'btn small', href: '#/edit-type/' + id, text: t('editType') }),
+    h('a', { class: 'btn small', href: '#/new/item?type=' + id, text: '+ ' + t('addInstance') }),
+    x.ports.length ? h('button', { class: 'small', text: t('whatFits'), onclick: () => typeFitsDialog(x) }) : null,
+    h('span', { class: 'spacer' }),
+    !x.instances ? h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
+      if (!confirm(t('confirmDel') + '\n' + x.name)) return;
+      try { await api('DELETE', '/api/types/' + id); location.hash = '#/types'; } catch (err) { fail(err); }
+    } }) : null));
+  const list = h('div', { class: 'list' }, x.items.map((it) => entryRow(it, { showPath: true })));
+  if (!x.items.length) list.append(h('div', { class: 'empty-li', text: t('noInstances') }));
+  render(h('section', { class: 'panel' }, head), panel(h('div', { class: 'panel-head' }, h('h3', { text: t('instances') }), h('span', { class: 'meta', text: String(x.items.length) })), list));
+}
+
+async function typeFitsDialog(x) {
+  const pf = await api('GET', `/api/types/${x.id}/fits`).catch((err) => { fail(err); return null; });
+  if (!pf) return;
+  const body = h('div', {});
+  for (const y of pf) {
+    body.append(h('h3', { class: 'field', text: portLabel(y.port) }));
+    const list = h('div', { class: 'list' }, y.fits.map((f) => entryRow(f, { showPath: true })));
+    if (!y.fits.length) list.append(h('div', { class: 'empty-li', text: t('fitsNone') }));
+    body.append(list);
+  }
+  openDialog(t('whatFits') + ' – ' + x.name, body);
+}
+
+async function typeEditView(id) {
+  const [x, voc, stds] = await Promise.all([api('GET', '/api/types/' + id), getVocab(), getStandards()]);
+  const field = (labelText, input, extra) => { input.setAttribute('aria-label', labelText); return h('div', { class: 'field' }, h('label', { text: labelText }), input, extra || null); };
+  const name = h('input', { value: x.name, maxlength: '200', autocomplete: 'off' });
+  const category = h('input', { value: x.category || '', list: 'cats2', autocomplete: 'off' });
+  const tags = h('input', { value: x.tags.join(', '), list: 'tags2', autocomplete: 'off' });
+  const unit = h('input', { value: x.unit || '', maxlength: '20', placeholder: DE ? 'Stk., m …' : 'pcs, m …' });
+  const desc = h('textarea', { rows: '3' }); desc.value = x.description || '';
+  const pe = portsEditor(stds, x.ports);
+  const pr = propsEditor(x.props);
+  const form = h('div', { class: 'panel-body form' }, h('p', { class: 'meta', text: t('sharedHint') + ` (${x.instances})` }),
+    field(t('name'), name),
+    h('div', { class: 'two' }, field(t('category'), category, h('datalist', { id: 'cats2' }, voc.categories.map((c) => h('option', { value: c })))),
+      field(t('tags'), tags, h('datalist', { id: 'tags2' }, voc.tags.map((c) => h('option', { value: c }))))),
+    field(t('unit'), unit), field(t('descItem'), desc),
+    h('div', { class: 'field' }, h('label', { text: t('ports') }), pe.el), h('div', { class: 'field' }, h('label', { text: t('props') }), pr.el));
+  const save = async () => {
+    try {
+      await api('PATCH', '/api/types/' + id, { name: name.value, category: category.value, tags: tags.value.split(',').map((v) => v.trim()).filter(Boolean),
+        unit: unit.value, description: desc.value, ports: pe.value(), props: pr.value() });
+      vocab = null; standardsCache = null; toast(t('saved')); location.hash = '#/t/' + id;
+    } catch (err) { fail(err); }
+  };
+  render(h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h3', { text: t('editType') + ': ' + x.name })), form,
+    h('div', { class: 'panel-foot' }, h('button', { class: 'ghost', text: t('cancel'), onclick: () => history.back() }), h('button', { class: 'primary', text: t('save'), onclick: save }))));
+}
+
+// reusable editors for ports and properties
+function portsEditor(stds, initial) {
+  const rows = h('div', { class: 'portrows' });
+  const add = (p) => {
+    p = p || { standard: '', side: 'plug', count: 1 };
+    const std = h('input', { value: p.standard, list: 'stdx', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
+    const side = sideSelect(p.side);
+    const count = h('input', { type: 'number', min: '1', max: '999', value: p.count || 1, 'aria-label': t('count'), inputmode: 'numeric' });
+    std.addEventListener('change', () => {
+      const v = std.value.trim().toLowerCase();
+      const hit = stds.find((y) => y.name.toLowerCase() === v || (y.aliases || []).some((a) => a.toLowerCase() === v));
+      if (hit) { std.value = hit.name; if (hit.neutral) side.value = 'neutral'; }
+    });
+    const row = h('div', { class: 'portrow' }, std, side, count, h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
+    rows.append(row);
+    return std;
+  };
+  (initial || []).forEach((p) => add(p));
+  const el = h('div', {}, standardsList('stdx', stds), rows, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => add().focus() }), h('p', { class: 'meta', text: t('portsHint') }));
+  const value = () => Array.from(rows.children).map((r) => {
+    const [std, cnt] = r.querySelectorAll('input');
+    return { standard: std.value.trim(), side: r.querySelector('select').value, count: Math.max(1, parseInt(cnt.value || '1', 10)) };
+  }).filter((p) => p.standard);
+  return { el, value };
+}
+
+function propsEditor(initial) {
+  const rows = h('div', { class: 'props' });
+  const add = (k, v) => {
+    const row = h('div', { class: 'prop' }, h('input', { value: k || '', placeholder: t('key') }), h('input', { value: v || '', placeholder: t('value') }),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
+    rows.append(row);
+  };
+  (initial || []).forEach((p) => add(p.k, p.v));
+  const el = h('div', {}, rows, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => add() }));
+  const value = () => Array.from(rows.children).map((r) => { const [k, v] = r.querySelectorAll('input'); return { k: k.value, v: v.value }; }).filter((p) => p.k || p.v);
+  return { el, value };
 }
 
 // ---------- in use / lend

@@ -30,8 +30,10 @@ type Entry struct {
 	Unit        string   `json:"unit,omitempty"`
 	Props       []Prop   `json:"props"`
 	Notes       string   `json:"notes,omitempty"`
-	Ports       []Port   `json:"ports"`  // only items; loaded by GetFull/Export, set by Create/Update
-	Direct      bool     `json:"direct"` // sites only: the site is itself one place (a car) – boxes and items go directly in
+	Ports       []Port   `json:"ports"`           // only items; loaded by GetFull/Export, set by Create/Update
+	TypeID      *int64   `json:"type_id"`         // items: their type (name, category, tags, description, unit, props, ports come from it)
+	Label       string   `json:"label,omitempty"` // items: what tells this one apart ("home server", "#2")
+	Direct      bool     `json:"direct"`          // sites only: the site is itself one place (a car) – boxes and items go directly in
 	InUse       bool     `json:"in_use"`
 	UseNote     string   `json:"in_use_note,omitempty"`
 	UseSince    int64    `json:"in_use_since,omitempty"`
@@ -57,8 +59,10 @@ type Summary struct {
 	Quantity *int64     `json:"quantity"`
 	Unit     string     `json:"unit,omitempty"`
 	Children int        `json:"children"`
-	Thumb    string     `json:"thumb,omitempty"`  // file of the first photo's thumbnail
-	Path     []PathPart `json:"path,omitempty"`   // ancestors, top first (not including the entry)
+	Thumb    string     `json:"thumb,omitempty"` // file of the first photo's thumbnail
+	Path     []PathPart `json:"path,omitempty"`  // ancestors, top first (not including the entry)
+	Label    string     `json:"label,omitempty"`
+	TypeID   int64      `json:"type_id,omitempty"`
 	Direct   bool       `json:"direct,omitempty"` // a site that is itself a place
 	InUse    bool       `json:"in_use,omitempty"`
 	UseNote  string     `json:"in_use_note,omitempty"`
@@ -105,7 +109,7 @@ type Full struct {
 	History  []Event    `json:"history"`
 }
 
-const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct`
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label`
 
 func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
@@ -113,10 +117,14 @@ func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var code sql.NullString
 	var tags, props string
 	var inUse, direct int
-	var since sql.NullInt64
+	var since, typeID sql.NullInt64
 	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
-		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct)
+		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct, &typeID, &e.Label)
 	e.InUse, e.UseSince, e.Direct = inUse == 1, since.Int64, direct == 1
+	if typeID.Valid {
+		t := typeID.Int64
+		e.TypeID = &t
+	}
 	if err != nil {
 		return e, err
 	}
@@ -145,7 +153,23 @@ func getEntry(q queryer, id int64) (Entry, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, ErrNotFound
 	}
-	return e, err
+	if err != nil {
+		return e, err
+	}
+	return e, overlayType(q, &e)
+}
+
+// overlayType fills an item's shared fields from its type.
+func overlayType(q queryer, e *Entry) error {
+	if e.Kind != KindItem || e.TypeID == nil {
+		return nil
+	}
+	t, err := getType(q, *e.TypeID)
+	if err != nil {
+		return err
+	}
+	e.Name, e.Category, e.Tags, e.Description, e.Unit, e.Props, e.Ports = t.Name, t.Category, t.Tags, t.Description, t.Unit, t.Props, t.Ports
+	return nil
 }
 
 // Get returns one entry.
@@ -205,8 +229,12 @@ func (e *Entry) clean() error {
 	e.Notes = strings.TrimSpace(e.Notes)
 	e.Tags = CleanTags(e.Tags)
 	e.Props = cleanProps(e.Props)
-	if e.Name == "" {
+	if e.Name == "" && !(e.Kind == KindItem && e.TypeID != nil) {
 		return userErr("name is empty")
+	}
+	e.Label = strings.Join(strings.Fields(e.Label), " ")
+	if err := limitText("label", e.Label, 80); err != nil {
+		return err
 	}
 	for _, c := range []struct {
 		f, v string
@@ -357,7 +385,7 @@ func refreshFTS(q queryer, id int64) error {
 		return err
 	}
 	_, err = q.Exec(`INSERT INTO entries_fts(rowid, name, code, category, tags, description, notes, props) VALUES (?,?,?,?,?,?,?,?)`,
-		id, e.Name, strings.Join(codes, " "), e.Category, strings.Join(e.Tags, " "), e.Description, e.Notes, strings.Join(props, "\n"))
+		id, strings.TrimSpace(e.Name+" "+e.Label), strings.Join(codes, " "), e.Category, strings.Join(e.Tags, " "), e.Description, e.Notes, strings.Join(props, "\n"))
 	return err
 }
 
@@ -419,30 +447,44 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 	if e.Kind != KindSite {
 		e.Direct = false
 	}
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), e.Description, e.Category,
-		jsonText(e.Tags), nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, now, now, boolInt(e.Direct))
+	// items are instances of a type: an existing one (type_id) or the one with this name (created when new)
+	tags, desc, props := jsonText(e.Tags), e.Description, jsonText(e.Props)
+	var typeID any
+	if e.Kind == KindItem {
+		var tid int64
+		if e.TypeID != nil && *e.TypeID > 0 {
+			if _, err := getType(tx, *e.TypeID); err != nil {
+				return e, userErr("type %d does not exist", *e.TypeID)
+			}
+			tid = *e.TypeID
+		} else {
+			in := TypeInput{Name: &e.Name, Category: &e.Category, Tags: &e.Tags, Description: &e.Description, Unit: &e.Unit, Props: &e.Props}
+			if len(e.Ports) > 0 {
+				in.Ports = &e.Ports
+			}
+			if tid, _, err = s.findOrCreateType(tx, in); err != nil {
+				return e, err
+			}
+		}
+		e.TypeID, typeID = &tid, tid
+		if err := overlayType(tx, &e); err != nil {
+			return e, err
+		}
+		tags, desc, props = "[]", "", "[]" // shared fields live on the type
+	} else {
+		if len(e.Ports) > 0 {
+			return e, userErr("only items have ports")
+		}
+		e.TypeID, e.Label, e.Ports = nil, "", []Port{}
+	}
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category,
+		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label)
 	if err != nil {
 		return e, err
 	}
 	e.ID, _ = res.LastInsertId()
-	if len(e.Ports) > 0 {
-		if e.Kind != KindItem {
-			return e, userErr("only items have ports")
-		}
-		clean, ids, err := cleanPorts(tx, e.Ports)
-		if err != nil {
-			return e, err
-		}
-		if err := writePorts(tx, e.ID, clean, ids); err != nil {
-			return e, err
-		}
-		e.Ports = clean
-	}
-	if e.Ports == nil {
-		e.Ports = []Port{}
-	}
 	if err := refreshFTS(tx, e.ID); err != nil {
 		return e, err
 	}
@@ -484,6 +526,9 @@ type Patch struct {
 	AutoCode    bool      `json:"auto_code"` // give it the next automatic code (when it has none)
 	Ports       *[]Port   `json:"ports"`     // replaces all ports (items only)
 	Direct      *bool     `json:"direct"`    // sites only: itself a place
+	Label       *string   `json:"label"`     // items only
+	TypeID      *int64    `json:"type_id"`   // items: switch to another type
+	TypeName    *string   `json:"type_name"` // items: switch to the type with this name (created when new)
 }
 
 // Update applies a patch.
@@ -501,6 +546,43 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	}
 	old := e
 	var changed []string
+	if e.Kind == KindItem && e.TypeID != nil && (p.Kind == nil || *p.Kind == KindItem) {
+		// switch to another type
+		if p.TypeID != nil && *p.TypeID != *e.TypeID {
+			if _, err := getType(tx, *p.TypeID); err != nil {
+				return e, userErr("type %d does not exist", *p.TypeID)
+			}
+			t := *p.TypeID
+			e.TypeID = &t
+			changed = append(changed, "type")
+		} else if p.TypeName != nil && NormalizeTypeName(*p.TypeName) != NormalizeTypeName(e.Name) {
+			tid, _, err := s.findOrCreateType(tx, TypeInput{Name: p.TypeName})
+			if err != nil {
+				return e, err
+			}
+			e.TypeID = &tid
+			changed = append(changed, "type")
+		}
+		// shared fields are edited on the type – for all its items
+		tin := TypeInput{Name: p.Name, Category: p.Category, Tags: p.Tags, Description: p.Description, Unit: p.Unit, Props: p.Props, Ports: p.Ports}
+		if tin.Name != nil || tin.Category != nil || tin.Tags != nil || tin.Description != nil || tin.Unit != nil || tin.Props != nil || tin.Ports != nil {
+			ch, err := s.updateType(tx, *e.TypeID, tin)
+			if err != nil {
+				return e, err
+			}
+			if ch {
+				changed = append(changed, "type details")
+			}
+		}
+		if p.Label != nil && strings.Join(strings.Fields(*p.Label), " ") != e.Label {
+			e.Label = *p.Label
+			changed = append(changed, "label")
+		}
+		if err := overlayType(tx, &e); err != nil {
+			return e, err
+		}
+		p.Name, p.Category, p.Tags, p.Description, p.Unit, p.Props, p.Ports = nil, nil, nil, nil, nil, nil, nil
+	}
 	set := func(name string, dst *string, v *string) {
 		if v != nil && strings.TrimSpace(*v) != *dst {
 			*dst = *v
@@ -594,20 +676,24 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		e.Direct = *p.Direct
 		changed = append(changed, "direct")
 	}
-	if p.Ports != nil {
-		if e.Kind != KindItem && len(*p.Ports) > 0 {
-			return e, userErr("only items have ports")
+	if p.Ports != nil && len(*p.Ports) > 0 && e.Kind != KindItem {
+		return e, userErr("only items have ports")
+	}
+	// kind changes across the item boundary: an item turned box keeps its type's fields as its own; a box turned item
+	// becomes an instance of the type with its name
+	if old.Kind == KindItem && e.Kind != KindItem {
+		if e.Label != "" {
+			e.Name = e.Name + " (" + e.Label + ")"
 		}
-		clean, ids, err := cleanPorts(tx, *p.Ports)
+		e.TypeID, e.Label = nil, ""
+	} else if old.Kind != KindItem && e.Kind == KindItem {
+		in := TypeInput{Name: &e.Name, Category: &e.Category, Tags: &e.Tags, Description: &e.Description, Unit: &e.Unit, Props: &e.Props}
+		tid, _, err := s.findOrCreateType(tx, in)
 		if err != nil {
 			return e, err
 		}
-		if err := writePorts(tx, id, clean, ids); err != nil {
-			return e, err
-		}
-		changed = append(changed, "ports")
-	} else if e.Kind != KindItem && old.Kind == KindItem {
-		if _, err := tx.Exec(`DELETE FROM ports WHERE entry_id = ?`, id); err != nil { // ports belong to items only
+		e.TypeID = &tid
+		if err := overlayType(tx, &e); err != nil {
 			return e, err
 		}
 	}
@@ -620,9 +706,13 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		return e, nil
 	}
 	e.Updated = s.unix()
-	_, err = tx.Exec(`UPDATE entries SET kind=?, name=?, code=?, code_norm=?, description=?, category=?, tags=?, quantity=?, unit=?, props=?, notes=?, updated=? WHERE id=?`,
-		e.Kind, e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), e.Description, e.Category, jsonText(e.Tags),
-		nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, e.Updated, id)
+	tags, desc, props := jsonText(e.Tags), e.Description, jsonText(e.Props)
+	if e.Kind == KindItem {
+		tags, desc, props = "[]", "", "[]" // shared fields live on the type
+	}
+	_, err = tx.Exec(`UPDATE entries SET kind=?, name=?, code=?, code_norm=?, description=?, category=?, tags=?, quantity=?, unit=?, props=?, notes=?, updated=?, type_id=?, label=? WHERE id=?`,
+		e.Kind, e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category, tags,
+		nullInt(e.Quantity), e.Unit, props, e.Notes, e.Updated, nullInt(e.TypeID), e.Label, id)
 	if err != nil {
 		return e, err
 	}
@@ -842,7 +932,7 @@ func (s *Store) Path(id int64) ([]PathPart, error) {
 	return t.path(id), nil
 }
 
-const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit, e.direct, e.in_use, e.in_use_note,
+const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit, e.label, COALESCE(e.type_id, 0), e.direct, e.in_use, e.in_use_note,
 	COALESCE((SELECT SUM(COALESCE(l.quantity, 1)) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL), 0),
 	COALESCE((SELECT l.holder FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL ORDER BY l.since, l.id LIMIT 1), ''),
 	COALESCE((SELECT MIN(l.due) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL AND l.due != ''), ''),
@@ -853,7 +943,7 @@ func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, err
 	var x Summary
 	var qty sql.NullInt64
 	var inUse, direct int
-	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
+	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Label, &x.TypeID, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
 		&x.Children, &x.Thumb}, extra...)
 	err := sc.Scan(dest...)
 	x.InUse, x.Direct = inUse == 1, direct == 1
