@@ -51,7 +51,7 @@ const T = {
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
 // nesting rules (same as the server): what may sit directly inside what
-const PARENTS = { place: ['site', 'place'], box: ['place', 'box'], item: ['place', 'box'] };
+const PARENTS = { place: ['site'], box: ['place', 'box'], item: ['place', 'box'] };
 const allowedIn = (child, parent) => (PARENTS[child] || []).includes(parent);
 
 // ---------- DOM helpers

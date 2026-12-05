@@ -209,10 +209,10 @@ func (e *Entry) clean() error {
 	return nil
 }
 
-// Nesting rules: a site is the top; places go into sites or places; boxes into places or other boxes; items into
+// Nesting rules: a site is the top; places go directly into sites; boxes into places or other boxes; items into
 // places or boxes. Nothing goes into an item, and boxes and items never sit directly in a site.
 var allowedParents = map[string][]string{
-	KindPlace: {KindSite, KindPlace},
+	KindPlace: {KindSite},
 	KindBox:   {KindPlace, KindBox},
 	KindItem:  {KindPlace, KindBox},
 }
@@ -232,7 +232,7 @@ var kindNames = map[string]string{KindSite: "a site", KindPlace: "a place", Kind
 func placementRule(kind string) string {
 	switch kind {
 	case KindPlace:
-		return "a place goes into a site or another place"
+		return "a place goes directly into a site"
 	case KindBox:
 		return "a box goes into a place or another box"
 	default:

@@ -39,7 +39,7 @@ func TestTreeCodesSearch(t *testing.T) {
 	s := open(t)
 	home := mk(t, s, KindSite, "Home", nil, nil)
 	cellar := mk(t, s, KindPlace, "Cellar", &home.ID, func(e *Entry) { e.Description = "electronics and tools" })
-	shelf := mk(t, s, KindPlace, "Shelf 2", &cellar.ID, nil)
+	shelf := mk(t, s, KindBox, "Shelf 2", &cellar.ID, func(e *Entry) { e.Code = "S2" }) // a shelf is a box: places sit only in sites
 	box := mk(t, s, KindBox, "Cables", &shelf.ID, nil)
 	if box.Code != "W-0001" {
 		t.Fatalf("auto code = %q", box.Code)
@@ -214,7 +214,7 @@ func TestNestingRules(t *testing.T) {
 	for _, c := range []struct {
 		kind   string
 		parent int64
-	}{{KindItem, site.ID}, {KindBox, site.ID}, {KindItem, item.ID}, {KindBox, item.ID}, {KindPlace, box.ID}, {KindPlace, item.ID}} {
+	}{{KindItem, site.ID}, {KindBox, site.ID}, {KindItem, item.ID}, {KindBox, item.ID}, {KindPlace, box.ID}, {KindPlace, item.ID}, {KindPlace, room.ID}} {
 		p := c.parent
 		if _, err := s.Create(NewEntry{Entry: Entry{Kind: c.kind, Name: "x", ParentID: &p}}, ""); err == nil {
 			t.Errorf("%s inside entry %d accepted", c.kind, c.parent)
