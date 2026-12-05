@@ -2,7 +2,8 @@
 'use strict';
 
 // ---------- i18n (German if the browser prefers it, else English)
-const DE = (navigator.language || '').toLowerCase().startsWith('de');
+// language: the setting in Settings (stored in this browser), else the browser's
+const DE = (localStorage.getItem('wohin.lang') || navigator.language || '').toLowerCase().startsWith('de');
 const T = {
   search: ['Suchen … (Name, Code, Kategorie)', 'Search … (name, code, category)'],
   labels: ['Etiketten', 'Labels'], settings: ['Einstellungen', 'Settings'], close: ['Schließen', 'Close'],
@@ -62,6 +63,8 @@ const T = {
   addInstance: ['Noch eins davon', 'Add another of these'], instances: ['Exemplare', 'Items'], sharedHint: ['Gilt für alle Exemplare dieses Typs.', 'Applies to every item of this type.'],
   typeFields: ['Angaben zum neuen Typ (für alle Exemplare)', 'About the new type (shared by all its items)'], noInstances: ['Noch keine Exemplare.', 'No items yet.'],
   allTypes: ['Alle Typen', 'All types'], typeCount: ['Typen', 'types'],
+  itemsP: ['Gegenstände', 'items'], boxesP: ['Kisten', 'boxes'], placesP: ['Orte', 'places'], withMe: ['bei mir', 'with me'],
+  more: ['Mehr…', 'More…'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -134,6 +137,8 @@ function crumbs(path) {
   return el;
 }
 
+// "an Max", but "bei mir" when it is checked out to oneself
+function holderText(h) { return ['ich', 'me', 'mir'].includes(String(h || '').trim().toLowerCase()) ? t('withMe') : t('lentTo') + ' ' + h; }
 function fmtDate(sec) { return new Date(sec * 1000).toLocaleDateString(DE ? 'de-DE' : undefined, { day: '2-digit', month: '2-digit', year: 'numeric' }); }
 function fmtDue(d) { const [y, m, dd] = d.split('-'); return DE ? `${dd}.${m}.${y}` : d; }
 // status tags of an entry summary: in use, lent (overdue in red)
@@ -141,7 +146,7 @@ function statusTags(x) {
   const out = [];
   if (x.in_use) out.push(h('span', { class: 'tag busy', title: x.in_use_note || '', text: t('inUse') }));
   if (x.lent) {
-    let txt = t('lentTo') + ' ' + x.lent_to + (x.quantity !== null && x.quantity !== undefined ? ` (${x.lent})` : '');
+    let txt = holderText(x.lent_to) + (x.quantity !== null && x.quantity !== undefined ? ` (${x.lent})` : '');
     if (x.due) txt += ' · ' + t('until') + ' ' + fmtDue(x.due);
     out.push(h('span', { class: 'tag busy' + (x.overdue ? ' over' : ''), text: txt }));
   }
@@ -164,8 +169,8 @@ function entryRow(x, opts) {
   if (opts.showPath && x.path && x.path.length) sub.push(pathText(x.path));
   if (x.category) sub.push(x.category);
   if (x.children) sub.push(x.children + ' ' + t('inside'));
+  const st = statusTags(x);
   const side = h('span', { class: 'side' },
-    statusTags(x),
     x.fuzzy ? h('span', { class: 'meta', text: t('similar') }) : null,
     qtyText(x) ? h('span', { class: 'meta', text: qtyText(x) }) : null,
     x.code ? h('span', { class: 'codetag', text: x.code }) : null,
@@ -173,7 +178,8 @@ function entryRow(x, opts) {
   const attrs = { class: 'li' + (opts.pick ? ' pick' : ''), href: opts.pick ? null : '#/e/' + x.id };
   if (opts.pick) { attrs.onclick = () => opts.pick(x); attrs.role = 'button'; attrs.tabindex = '0'; }
   return h(opts.pick ? 'div' : 'a', attrs, thumb(x),
-    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name + (x.label ? ' · ' + x.label : '') }), sub.length ? h('span', { class: 'sub', text: sub.join(' · ') }) : null),
+    h('span', { class: 'main' }, h('span', { class: 'name', text: x.name + (x.label ? ' · ' + x.label : '') }), sub.length ? h('span', { class: 'sub', text: sub.join(' · ') }) : null,
+      st.length ? h('span', { class: 'status' }, st) : null),
     side);
 }
 
@@ -242,17 +248,19 @@ async function route() {
 function render(...kids) {
   view().replaceChildren(col(...kids));
   view().scrollTop = 0;
+  window.scrollTo(0, 0); // phones scroll the page itself
 }
 
 // ---------- home
 async function home() {
   const [sites, hist, stats, loans] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans')]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
-    h('span', { class: 'meta', text: `${stats.item} ${t('item')} · ${stats.box} ${t('box')} · ${stats.place} ${t('place')}` }),
     h('a', { class: 'btn small ghost', href: '#/types', text: t('types') }));
   const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
   if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
-  const foot = h('div', { class: 'panel-foot' }, h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
+  const foot = h('div', { class: 'panel-foot' },
+    h('span', { class: 'meta spacer', text: `${stats.item} ${t('itemsP')} · ${stats.box} ${t('boxesP')} · ${stats.place} ${t('placesP')}` }),
+    h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
   const kids = [panel(head, list, foot)];
   if (loans.length) {
     kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('away') }), h('span', { class: 'meta', text: String(loans.length) })),
@@ -262,13 +270,37 @@ async function home() {
   render(...kids);
 }
 
+// history details come from the server in English; translate the known pieces
+const FIELDS_DE = { name: 'Name', description: 'Beschreibung', category: 'Kategorie', tags: 'Tags', properties: 'Eigenschaften', quantity: 'Menge',
+  unit: 'Einheit', notes: 'Notizen', kind: 'Art', code: 'Code', direct: 'selbst ein Ort', ports: 'Anschlüsse', label: 'Bezeichnung', type: 'Typ', 'type details': 'Typangaben' };
+function detailText(ev) {
+  const d = ev.detail || '';
+  if (!DE) return d;
+  switch (ev.action) {
+    case 'created': return d.replace(/^in /, 'in ');
+    case 'deleted': return d.replace(/^from /, 'aus ');
+    case 'photo': return d === 'photo added' ? 'Foto hinzugefügt' : d === 'photo removed' ? 'Foto entfernt' : d;
+    case 'code': return d.replace(/^alias (.*) added$/, 'Code $1 verknüpft').replace(/^alias (.*) removed$/, 'Code $1 entfernt');
+    case 'in_use': return d === 'no longer in use' ? 'nicht mehr in Benutzung' : d.replace(/^in use/, 'in Benutzung');
+    case 'quantity': return d.replace(/not counted/g, 'nicht gezählt');
+    case 'lent': return d.replace(/^(\d+ )?to (.+?)( until (\S+))?$/, (_, n, who, __, due) => (n || '') + holderText(who) + (due ? ' bis ' + fmtDue(due) : ''));
+    case 'returned': return d.replace(/^(\d+ )?from (.+)$/, (_, n, who) => (n || '') + 'von ' + who);
+    case 'edited': {
+      const m = d.match(/^(.*?)( \(was "(.*)"\))?$/);
+      const fields = m[1].split(', ').map((f) => FIELDS_DE[f] || f).join(', ');
+      return fields + (m[2] ? ` (vorher „${m[3]}“)` : '');
+    }
+  }
+  return d;
+}
+
 function eventRow(ev) {
   const what = h('span', { class: 'what' });
   if (ev.action !== 'deleted') what.append(h('a', { href: '#/e/' + ev.entry_id, text: ev.entry_name }));
   else what.append(h('span', { text: ev.entry_name }));
   // photo/code lines say it all in their detail ("photo added"); the others name the action first
-  if ((ev.action === 'photo' || ev.action === 'code' || ev.action === 'in_use') && ev.detail) what.append(' – ' + ev.detail);
-  else what.append(' ' + t(ev.action + 'Ev') + (ev.detail ? ' – ' + ev.detail : ''));
+  if ((ev.action === 'photo' || ev.action === 'code' || ev.action === 'in_use') && ev.detail) what.append(' – ' + detailText(ev));
+  else what.append(' ' + t(ev.action + 'Ev') + (ev.detail ? ' – ' + detailText(ev) : ''));
   return h('div', { class: 'ev' }, h('span', { class: 'meta', text: ago(ev.at) }), what);
 }
 
@@ -320,7 +352,7 @@ async function entryView(id) {
     const qty = l.quantity !== null && l.quantity !== undefined ? ` · ${l.quantity}${e.unit ? ' ' + e.unit : ''}` : '';
     const due = l.due ? ` · ${t('until')} ${fmtDue(l.due)}${l.overdue ? ' (' + t('overdue') + ')' : ''}` : '';
     head.append(h('div', { class: 'note statusline' + (l.overdue ? ' err' : ' warn') },
-      h('span', { text: `${t('lentTo')} ${l.holder}${qty} · ${t('sinceW')} ${fmtDate(l.since)}${due}${l.note ? ' – ' + l.note : ''}` }),
+      h('span', { text: `${holderText(l.holder)}${qty} · ${t('sinceW')} ${fmtDate(l.since)}${due}${l.note ? ' – ' + l.note : ''}` }),
       h('button', { class: 'small ghost', text: t('giveBack'), onclick: async () => { try { await api('POST', `/api/loans/${l.id}/return`); toast(t('saved')); route(); } catch (err) { fail(err); } } })));
   }
   if (e.quantity !== null && e.quantity !== undefined) {
@@ -346,18 +378,21 @@ async function entryView(id) {
     e.aliases.map((a) => h('span', { class: 'codetag', text: a.code }))));
 
   const photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => uploadPhotos(id, photoInput.files, photos) });
+  // the main actions stay visible, the rest goes under "More…" (a phone has room for one or two rows)
+  const more = [];
+  if (e.type_id) more.push([t('typeT'), () => { closeDialog(); location.hash = '#/t/' + e.type_id; }]);
+  if (e.kind !== 'site') more.push([t('label'), () => labelDialog(e)]);
+  more.push([t('addAlias'), () => aliasDialog(e)]);
+  if (e.ports && e.ports.length) more.push([t('whatFits'), () => fitsDialog(e)]);
+  if (!e.children.length) more.push([t('del'), () => { closeDialog(); delEntry(e); }, 'danger']);
+  const moreDialog = () => openDialog(e.name, h('div', { class: 'morelist' }, more.map(([label, fn, cls]) => h('button', { class: 'block' + (cls ? ' ' + cls : ''), text: label, onclick: fn }))));
   const actions = h('div', { class: 'actions' },
     h('a', { class: 'btn small', href: '#/edit/' + id, text: t('edit') }),
-    e.type_id ? h('a', { class: 'btn small', href: '#/t/' + e.type_id, text: t('typeT') }) : null,
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
-    e.kind !== 'site' ? h('button', { class: 'small', onclick: () => labelDialog(e), text: t('label') }) : null,
     e.kind === 'item' && !e.in_use ? h('button', { class: 'small', onclick: () => inUseDialog(e), text: t('inUseBtn') }) : null,
     (e.kind === 'item' || e.kind === 'box') && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
-    h('button', { class: 'small', onclick: () => aliasDialog(e), text: t('addAlias') }),
-    e.ports && e.ports.length ? h('button', { class: 'small', onclick: () => fitsDialog(e), text: t('whatFits') }) : null,
-    h('span', { class: 'spacer' }),
-    !e.children.length ? h('button', { class: 'small ghost danger', onclick: () => delEntry(e), text: t('del') }) : null);
+    h('button', { class: 'small', onclick: moreDialog, text: t('more') }));
   head.append(actions);
 
   const photos = h('div', { class: 'photos' });

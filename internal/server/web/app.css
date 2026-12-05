@@ -19,7 +19,9 @@ body { overscroll-behavior: none; }
 .view { justify-content: center; align-items: flex-start; }
 .col { width: 100%; max-width: 780px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .col > .panel { flex: none; }
-.panel-head h2, .panel-head h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.panel-head { flex-wrap: wrap; row-gap: 8px; }
+/* headings never get squeezed: buttons and counts move to the next line instead */
+.panel-head > h2, .panel-head > h3 { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-head .meta { white-space: nowrap; }
 
 /* breadcrumbs */
@@ -53,7 +55,8 @@ body { overscroll-behavior: none; }
 .list .li .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list .li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .li .sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list .li .side { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 55%; }
+.list .li .side { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 45%; }
+.list .li .status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .list .empty-li { padding: 14px 18px; color: var(--muted); font-size: 13px; }
 .list .li.pick { cursor: pointer; }
 .list .li.sel { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); }
@@ -87,6 +90,8 @@ body { overscroll-behavior: none; }
 .typeopts .li .th { width: 32px; height: 32px; }
 .typeopts .newtype .name { color: var(--muted); }
 .typecard { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); display: flex; flex-direction: column; gap: 4px; }
+.morelist { display: flex; flex-direction: column; gap: 8px; }
+.morelist button { justify-content: flex-start; }
 .small-text { font-size: 12.5px; }
 .label-sub { color: var(--muted); font-size: 14px; }
 .typefields { border-top: 1px solid var(--line); margin-top: 18px; }
@@ -123,6 +128,11 @@ body { overscroll-behavior: none; }
 dialog { width: min(560px, calc(100vw - 24px)); }
 
 @media (max-width: 860px) {
+  /* phones: one scroll area – the page itself – instead of Stipple's inner view scroller (two nested scroll areas
+     fight with the keyboard on iOS and leave an empty bar above the home indicator) */
+  .app { height: auto; min-height: 100%; padding-bottom: 0; }
+  .view { flex: none; min-height: 0; overflow: visible; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .list .li .side .badge { display: none; }   /* the thumbnail already says what kind it is */
   .view { justify-content: flex-start; align-items: center; }   /* column layout: never centre vertically (would cut off the top) */
   .topbar { flex-wrap: wrap; }
   .topbar .search { order: 3; flex-basis: 100%; max-width: none; }
