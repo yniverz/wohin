@@ -232,3 +232,76 @@ func TestOAuthAndMCP(t *testing.T) {
 		t.Fatal("refresh reuse accepted")
 	}
 }
+
+func TestAPITokens(t *testing.T) {
+	ts, _ := setup(t)
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`})
+	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"place","name":"Room","parent_id":1}`})
+	if r, _ := do(t, ts, req{method: "POST", path: "/api/tokens", body: `{"name":"x","scope":"read"}`}); r.StatusCode != 401 {
+		t.Fatal("token created without a user", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{method: "POST", path: "/api/tokens", user: me, body: `{"name":"x","scope":"admin"}`}); r.StatusCode != 400 {
+		t.Fatal("bad scope accepted", r.StatusCode)
+	}
+	mkTok := func(scope string) (string, string) {
+		_, body := do(t, ts, req{method: "POST", path: "/api/tokens", user: me, body: `{"name":"agent ` + scope + `","scope":"` + scope + `"}`})
+		var x struct{ ID, Token string }
+		_ = json.Unmarshal([]byte(body), &x)
+		if !strings.HasPrefix(x.Token, "wht_") {
+			t.Fatal("no token in", body)
+		}
+		return x.ID, x.Token
+	}
+	_, ro := mkTok("read")
+	rwID, rw := mkTok("write")
+	call := func(tok, payload string) (int, string) {
+		r, b := do(t, ts, req{method: "POST", path: "/mcp", hdr: map[string]string{"Authorization": "Bearer " + tok}, body: payload})
+		return r.StatusCode, b
+	}
+	_, body := call(ro, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var lst struct {
+		Result struct {
+			Tools []struct{ Name string } `json:"tools"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal([]byte(body), &lst)
+	if len(lst.Result.Tools) != 7 {
+		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
+	}
+	for _, tl := range lst.Result.Tools {
+		if !readTools[tl.Name] {
+			t.Errorf("write tool %s listed for read-only token", tl.Name)
+		}
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"x","parent":"2"}}}`)
+	if !strings.Contains(body, "read-only") || !strings.Contains(body, `"isError":true`) {
+		t.Fatal("write call with read-only token not refused", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_locations","arguments":{}}}`)
+	if !strings.Contains(body, "Room") {
+		t.Fatal(body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"Lamp","parent":"2"}}}`)
+	if !strings.Contains(body, `added`) || strings.Contains(body, `"isError":true`) {
+		t.Fatal(body)
+	}
+	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
+	if !strings.Contains(body, `"actor":"token:agent write"`) {
+		t.Fatal("actor", body)
+	}
+	// tokens are for /mcp only, never the web UI or API
+	if r, _ := do(t, ts, req{path: "/api/me", hdr: map[string]string{"Authorization": "Bearer " + rw}}); r.StatusCode != 401 {
+		t.Fatal("token accepted for the API", r.StatusCode)
+	}
+	_, body = do(t, ts, req{path: "/api/tokens", user: me})
+	if strings.Contains(body, "wht_") || !strings.Contains(body, `"last_used"`) {
+		t.Fatal("token list", body)
+	}
+	do(t, ts, req{method: "DELETE", path: "/api/tokens/" + rwID, user: me})
+	if code, _ := call(rw, `{"jsonrpc":"2.0","id":5,"method":"ping"}`); code != 401 {
+		t.Fatal("revoked token still works", code)
+	}
+	if code, _ := call("wht_made-up", `{"jsonrpc":"2.0","id":6,"method":"ping"}`); code != 401 {
+		t.Fatal("unknown token accepted", code)
+	}
+}

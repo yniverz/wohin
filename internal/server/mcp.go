@@ -97,6 +97,26 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"limit": integer})},
 }
 
+// readTools are the tools a read-only API token may see and call; everything else changes the inventory.
+var readTools = map[string]bool{
+	"search_inventory": true, "get_entry": true, "list_children": true, "list_locations": true,
+	"suggest_location": true, "get_photos": true, "recent_changes": true,
+}
+
+// toolsFor returns the tools a caller with this scope may use.
+func toolsFor(scope string) []map[string]any {
+	if scope == store.ScopeWrite {
+		return tools
+	}
+	out := []map[string]any{}
+	for _, t := range tools {
+		if readTools[t["name"].(string)] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 func textResult(s string, isErr bool) map[string]any {
 	return map[string]any{"content": []map[string]any{{"type": "text", "text": s}}, "isError": isErr}
 }
@@ -491,7 +511,14 @@ type rpcMsg struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-func (s *Server) rpc(m rpcMsg, who string) map[string]any {
+// caller is who calls the MCP endpoint and what they may do.
+type caller struct {
+	who   string // history actor
+	scope string // store.ScopeRead or store.ScopeWrite
+}
+
+func (s *Server) rpc(m rpcMsg, c caller) map[string]any {
+	who := c.who
 	if len(m.ID) == 0 || string(m.ID) == "null" { // notification
 		return nil
 	}
@@ -513,7 +540,7 @@ func (s *Server) rpc(m rpcMsg, who string) map[string]any {
 	case "ping":
 		res = map[string]any{}
 	case "tools/list":
-		res = map[string]any{"tools": tools}
+		res = map[string]any{"tools": toolsFor(c.scope)}
 	case "tools/call":
 		var p struct {
 			Name      string `json:"name"`
@@ -524,6 +551,10 @@ func (s *Server) rpc(m rpcMsg, who string) map[string]any {
 		}
 		if p.Arguments == nil {
 			p.Arguments = args{}
+		}
+		if c.scope != store.ScopeWrite && !readTools[p.Name] {
+			res = textResult("this token is read-only – "+p.Name+" is not allowed", true)
+			break
 		}
 		out, err := s.runTool(p.Name, p.Arguments, who)
 		if err != nil {
@@ -551,17 +582,22 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	who := ""
+	var c caller
 	auth := r.Header.Get("Authorization")
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		if c, user, err := s.st.CheckAccess(strings.TrimSpace(auth[7:])); err == nil {
-			who = "mcp:" + c.Name
+		tok := strings.TrimSpace(auth[7:])
+		if strings.HasPrefix(tok, store.APITokenPrefix) {
+			if t, err := s.st.CheckAPIToken(tok); err == nil {
+				c = caller{who: "token:" + t.Name, scope: t.Scope}
+			}
+		} else if cl, user, err := s.st.CheckAccess(tok); err == nil {
+			c = caller{who: "mcp:" + cl.Name, scope: store.ScopeWrite}
 			if user != "" && user != "local" {
-				who += " (" + user + ")"
+				c.who += " (" + user + ")"
 			}
 		}
 	}
-	if who == "" {
+	if c.who == "" {
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource", scope="%s"`, s.publicURL(r), scope))
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -580,7 +616,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		}
 		var out []map[string]any
 		for _, m := range batch {
-			if res := s.rpc(m, who); res != nil {
+			if res := s.rpc(m, c); res != nil {
 				out = append(out, res)
 			}
 		}
@@ -596,7 +632,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}})
 		return
 	}
-	res := s.rpc(m, who)
+	res := s.rpc(m, c)
 	if res == nil {
 		w.WriteHeader(http.StatusAccepted)
 		return

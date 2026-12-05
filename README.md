@@ -55,6 +55,13 @@ Connector URL: `https://<your wohin>/mcp`.
   access on wohin's consent page. The connector then works in the Claude apps too.
 - **Claude Code**: `claude mcp add --transport http wohin https://<your wohin>/mcp`, then `/mcp` to sign in.
 
+**API tokens** for programs without a sign-in (e.g. a headless agent): Settings → API tokens, or
+`POST /api/tokens` with `{"name": "…", "scope": "read" | "write", "expires_days": 0}` (same auth as the UI: proxy key,
+signed-in user, header `X-Wohin: 1`). The response carries the token once (`wht_…`); send it as
+`Authorization: Bearer <token>` to `/mcp`. Read-only tokens only see and may only call the read tools (search, get,
+list, locations, suggestions, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
+can be revoked under Settings (`DELETE /api/tokens/<id>`).
+
 Connected clients are listed (and can be disconnected) under Settings. Only hashes of tokens are stored; access tokens
 live 1 hour, refresh tokens 30 days and rotate.
 

@@ -371,6 +371,45 @@ func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// ---- named API tokens for headless MCP clients (created here, used only at /mcp)
+
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.APITokens()
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// createToken returns the token's secret exactly once (field "token").
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name        string `json:"name"`
+		Scope       string `json:"scope"`
+		ExpiresDays int    `json:"expires_days"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	t, secret, err := s.st.CreateAPIToken(body.Name, body.Scope, body.ExpiresDays, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": t.ID, "name": t.Name, "scope": t.Scope, "expires": t.Expires,
+		"token": secret, "mcp_url": s.publicURL(r) + "/mcp"})
+}
+
+func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.RevokeAPIToken(r.PathValue("id")); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 // ---- labels
 
 func (s *Server) labelFor(r *http.Request, id int64) (label.Label, error) {

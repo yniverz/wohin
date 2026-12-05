@@ -147,7 +147,12 @@ func Open(cfg Config) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, cfg: cfg, now: time.Now}, nil
+	st := &Store{db: db, cfg: cfg, now: time.Now}
+	if err := st.ensureTokenTable(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
+	return st, nil
 }
 
 // Close closes the database.

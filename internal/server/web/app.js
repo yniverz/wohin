@@ -37,6 +37,11 @@ const T = {
   mcp: ['Claude (MCP)', 'Claude (MCP)'], mcpText: ['Als Connector in claude.ai (Einstellungen → Connectors → eigenen hinzufügen) oder in Claude Code (claude mcp add --transport http wohin <URL>) eintragen. Beim Verbinden fragt wohin nach deiner Erlaubnis.', 'Add as a custom connector in claude.ai (Settings → Connectors) or in Claude Code (claude mcp add --transport http wohin <URL>). wohin asks for your consent when connecting.'],
   clients: ['Verbundene Clients', 'Connected clients'], noClients: ['Noch keine.', 'None yet.'], revoke: ['Trennen', 'Disconnect'], lastUsed: ['zuletzt', 'last used'],
   backup: ['Sicherung', 'Backup'], exportJson: ['Alles als JSON exportieren', 'Export everything as JSON'], exportHint: ['Fotos liegen im Datenordner (photos/).', 'Photos are in the data folder (photos/).'],
+  tokens: ['API-Tokens', 'API tokens'], tokensText: ['Für Programme ohne Anmeldung (z. B. ein Agent): Header „Authorization: Bearer <Token>“ an die MCP-Adresse. Nur für MCP, nicht für diese Oberfläche.', 'For programs without sign-in (e.g. an agent): send "Authorization: Bearer <token>" to the MCP address. MCP only, not this UI.'],
+  noTokens: ['Keine.', 'None.'], tokName: ['Name, z. B. Agent', 'Name, e.g. agent'], scopeRead: ['nur lesen', 'read only'], scopeWrite: ['lesen + ändern', 'read + write'],
+  expNever: ['läuft nie ab', 'never expires'], expDays: ['Tage', 'days'], createTok: ['Token erstellen', 'Create token'],
+  tokOnce: ['Nur jetzt sichtbar – kopiere ihn jetzt. wohin speichert nur einen Hash.', 'Shown only now – copy it. wohin stores only a hash.'],
+  expires: ['läuft ab', 'expires'], never: ['nie', 'never'], created: ['erstellt', 'created'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -675,7 +680,7 @@ async function formView(o) {
 
 // ---------- settings
 async function settingsView() {
-  const [me, clients] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/clients')]);
+  const [me, clients, tokens] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/clients'), api('GET', '/api/tokens')]);
   const url = me.public_url + '/mcp';
   const urlCode = h('code', { text: url });
   const mcp = panel(t('mcp'), h('div', { class: 'panel-body' },
@@ -688,10 +693,35 @@ async function settingsView() {
         if (!confirm(t('revoke') + ': ' + c.name + '?')) return;
         try { await api('DELETE', '/api/clients/' + encodeURIComponent(c.client_id)); route(); } catch (err) { fail(err); }
       } })))) : h('p', { class: 'muted', text: t('noClients') })));
+  const tName = h('input', { placeholder: t('tokName'), maxlength: '80', 'aria-label': t('tokName') });
+  tName.classList.add('spacer');
+  const tScope = h('select', { 'aria-label': 'scope' }, h('option', { value: 'read', text: t('scopeRead') }), h('option', { value: 'write', text: t('scopeWrite') }));
+  const tExp = h('select', { 'aria-label': t('expires') }, h('option', { value: '0', text: t('expNever') }),
+    ['30', '90', '365'].map((d) => h('option', { value: d, text: d + ' ' + t('expDays') })));
+  const createTok = async () => {
+    if (!tName.value.trim()) { tName.focus(); return; }
+    try {
+      const x = await api('POST', '/api/tokens', { name: tName.value, scope: tScope.value, expires_days: parseInt(tExp.value, 10) });
+      const code = h('code', { text: x.token });
+      openDialog(x.name, h('div', {}, h('p', { class: 'muted', text: t('tokOnce') }), h('div', { class: 'mcpurl' }, code,
+        h('button', { class: 'small', text: t('copy'), onclick: () => navigator.clipboard.writeText(x.token).then(() => toast(t('copied'))) }))));
+      $('dlg').addEventListener('close', () => route(), { once: true });
+    } catch (err) { fail(err); }
+  };
+  const tokPanel = panel(t('tokens'), h('div', { class: 'panel-body' },
+    h('p', { class: 'muted', text: t('tokensText') }),
+    tokens.length ? h('div', { class: 'list' }, tokens.map((x) => h('div', { class: 'li' },
+      h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }),
+        h('span', { class: 'sub', text: `${x.scope === 'write' ? t('scopeWrite') : t('scopeRead')} · ${t('created')} ${ago(x.created)} · ${t('lastUsed')} ${x.last_used ? ago(x.last_used) : '–'} · ${t('expires')} ${x.expires ? new Date(x.expires * 1000).toLocaleDateString(DE ? 'de-DE' : undefined) : t('never')}` })),
+      h('button', { class: 'small ghost danger', text: t('revoke'), onclick: async () => {
+        if (!confirm(t('revoke') + ': ' + x.name + '?')) return;
+        try { await api('DELETE', '/api/tokens/' + encodeURIComponent(x.id)); route(); } catch (err) { fail(err); }
+      } })))) : h('p', { class: 'muted', text: t('noTokens') }),
+    h('div', { class: 'row field' }, tName, tScope, tExp, h('button', { class: 'small primary', text: t('createTok'), onclick: createTok }))));
   const backup = panel(t('backup'), h('div', { class: 'panel-body' },
     h('a', { class: 'btn', href: '/api/export', download: true, text: t('exportJson') }), h('p', { class: 'meta', text: t('exportHint') })));
   const about = h('p', { class: 'empty', 'data-bg': true, text: `${me.title} · ${t('version')} ${me.version}${me.user ? ' · ' + me.user : ''}` });
-  render(mcp, backup, about);
+  render(mcp, tokPanel, backup, about);
 }
 
 // ---------- start

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"testing"
+	"time"
 )
 
 func open(t *testing.T) *Store {
@@ -236,5 +237,20 @@ func TestNestingRules(t *testing.T) {
 	bk := KindBox
 	if _, err := s.Update(room.ID, Patch{Kind: &bk}, ""); err == nil {
 		t.Error("place directly in a site became a box")
+	}
+}
+
+func TestAPITokenExpiry(t *testing.T) {
+	s := open(t)
+	tk, secret, err := s.CreateAPIToken("agent", ScopeRead, 1, "t")
+	if err != nil || tk.Expires == 0 {
+		t.Fatal(err, tk)
+	}
+	if _, err := s.CheckAPIToken(secret); err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return time.Now().Add(49 * time.Hour) }
+	if _, err := s.CheckAPIToken(secret); err == nil {
+		t.Fatal("expired token accepted")
 	}
 }
