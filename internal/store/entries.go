@@ -30,7 +30,8 @@ type Entry struct {
 	Unit        string   `json:"unit,omitempty"`
 	Props       []Prop   `json:"props"`
 	Notes       string   `json:"notes,omitempty"`
-	Ports       []Port   `json:"ports"` // only items; loaded by GetFull/Export, set by Create/Update
+	Ports       []Port   `json:"ports"`  // only items; loaded by GetFull/Export, set by Create/Update
+	Direct      bool     `json:"direct"` // sites only: the site is itself one place (a car) – boxes and items go directly in
 	InUse       bool     `json:"in_use"`
 	UseNote     string   `json:"in_use_note,omitempty"`
 	UseSince    int64    `json:"in_use_since,omitempty"`
@@ -56,8 +57,9 @@ type Summary struct {
 	Quantity *int64     `json:"quantity"`
 	Unit     string     `json:"unit,omitempty"`
 	Children int        `json:"children"`
-	Thumb    string     `json:"thumb,omitempty"` // file of the first photo's thumbnail
-	Path     []PathPart `json:"path,omitempty"`  // ancestors, top first (not including the entry)
+	Thumb    string     `json:"thumb,omitempty"`  // file of the first photo's thumbnail
+	Path     []PathPart `json:"path,omitempty"`   // ancestors, top first (not including the entry)
+	Direct   bool       `json:"direct,omitempty"` // a site that is itself a place
 	InUse    bool       `json:"in_use,omitempty"`
 	UseNote  string     `json:"in_use_note,omitempty"`
 	Lent     int64      `json:"lent,omitempty"`    // units out on open loans (1 for a single thing)
@@ -103,18 +105,18 @@ type Full struct {
 	History  []Event    `json:"history"`
 }
 
-const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since`
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct`
 
 func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
 	var parent, qty sql.NullInt64
 	var code sql.NullString
 	var tags, props string
-	var inUse int
+	var inUse, direct int
 	var since sql.NullInt64
 	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
-		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since)
-	e.InUse, e.UseSince = inUse == 1, since.Int64
+		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct)
+	e.InUse, e.UseSince, e.Direct = inUse == 1, since.Int64, direct == 1
 	if err != nil {
 		return e, err
 	}
@@ -231,8 +233,12 @@ var allowedParents = map[string][]string{
 	KindItem:  {KindPlace, KindBox},
 }
 
-// AllowedIn reports whether an entry of kind child may be placed directly inside one of kind parent.
-func AllowedIn(child, parent string) bool {
+// AllowedIn reports whether an entry of kind child may be placed directly inside one of kind parent. A site marked
+// "direct" (itself one place, e.g. a car) also takes boxes and items.
+func AllowedIn(child, parent string, parentDirect ...bool) bool {
+	if parent == KindSite && len(parentDirect) > 0 && parentDirect[0] && (child == KindBox || child == KindItem) {
+		return true
+	}
 	for _, k := range allowedParents[child] {
 		if k == parent {
 			return true
@@ -272,8 +278,12 @@ func checkParent(q queryer, kind string, parent *int64) error {
 	if err != nil {
 		return err
 	}
-	if !AllowedIn(kind, p.Kind) {
-		return userErr("%s cannot be directly inside %s (%q) – %s", kindNames[kind], kindNames[p.Kind], p.Name, placementRule(kind))
+	if !AllowedIn(kind, p.Kind, p.Direct) {
+		hint := ""
+		if p.Kind == KindSite && (kind == KindBox || kind == KindItem) {
+			hint = ", or mark the site as itself a place (e.g. a car)"
+		}
+		return userErr("%s cannot be directly inside %s (%q) – %s%s", kindNames[kind], kindNames[p.Kind], p.Name, placementRule(kind), hint)
 	}
 	return nil
 }
@@ -406,10 +416,13 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 	}
 	now := s.unix()
 	e.Created, e.Updated = now, now
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if e.Kind != KindSite {
+		e.Direct = false
+	}
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), e.Description, e.Category,
-		jsonText(e.Tags), nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, now, now)
+		jsonText(e.Tags), nullInt(e.Quantity), e.Unit, jsonText(e.Props), e.Notes, now, now, boolInt(e.Direct))
 	if err != nil {
 		return e, err
 	}
@@ -470,6 +483,7 @@ type Patch struct {
 	Kind        *string   `json:"kind"`      // box <-> item <-> place (not to/from site)
 	AutoCode    bool      `json:"auto_code"` // give it the next automatic code (when it has none)
 	Ports       *[]Port   `json:"ports"`     // replaces all ports (items only)
+	Direct      *bool     `json:"direct"`    // sites only: itself a place
 }
 
 // Update applies a patch.
@@ -560,6 +574,25 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 			e.Code = c
 			changed = append(changed, "code")
 		}
+	}
+	if p.Direct != nil && *p.Direct != e.Direct {
+		if e.Kind != KindSite {
+			return e, userErr("only a site can be itself a place")
+		}
+		if !*p.Direct {
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM entries WHERE parent_id = ? AND kind IN ('box', 'item')`, id).Scan(&n); err != nil {
+				return e, err
+			}
+			if n > 0 {
+				return e, userErr("%q still holds %d boxes/items directly – move them into a place first", e.Name, n)
+			}
+		}
+		if _, err := tx.Exec(`UPDATE entries SET direct = ? WHERE id = ?`, boolInt(*p.Direct), id); err != nil {
+			return e, err
+		}
+		e.Direct = *p.Direct
+		changed = append(changed, "direct")
 	}
 	if p.Ports != nil {
 		if e.Kind != KindItem && len(*p.Ports) > 0 {
@@ -809,7 +842,7 @@ func (s *Store) Path(id int64) ([]PathPart, error) {
 	return t.path(id), nil
 }
 
-const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit, e.in_use, e.in_use_note,
+const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.quantity, e.unit, e.direct, e.in_use, e.in_use_note,
 	COALESCE((SELECT SUM(COALESCE(l.quantity, 1)) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL), 0),
 	COALESCE((SELECT l.holder FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL ORDER BY l.since, l.id LIMIT 1), ''),
 	COALESCE((SELECT MIN(l.due) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL AND l.due != ''), ''),
@@ -819,11 +852,11 @@ const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.q
 func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, error) {
 	var x Summary
 	var qty sql.NullInt64
-	var inUse int
-	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
+	var inUse, direct int
+	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
 		&x.Children, &x.Thumb}, extra...)
 	err := sc.Scan(dest...)
-	x.InUse = inUse == 1
+	x.InUse, x.Direct = inUse == 1, direct == 1
 	x.Overdue = x.Due != "" && x.Due < today()
 	if qty.Valid {
 		q := qty.Int64

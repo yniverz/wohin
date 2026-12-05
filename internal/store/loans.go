@@ -63,6 +63,7 @@ func (s *Store) ensureLoans() error {
 		"in_use":       `ALTER TABLE entries ADD COLUMN in_use INTEGER NOT NULL DEFAULT 0`,
 		"in_use_note":  `ALTER TABLE entries ADD COLUMN in_use_note TEXT NOT NULL DEFAULT ''`,
 		"in_use_since": `ALTER TABLE entries ADD COLUMN in_use_since INTEGER`,
+		"direct":       `ALTER TABLE entries ADD COLUMN direct INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if !cols[col] {
 			if _, err := s.db.Exec(ddl); err != nil {

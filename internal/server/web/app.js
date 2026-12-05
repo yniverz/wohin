@@ -55,6 +55,7 @@ const T = {
   lend: ['Ausleihen…', 'Lend…'], lendTo: ['An wen? (oder „ich“)', 'To whom? (or "me")'], me: ['ich', 'me'], dueDate: ['Zurück bis (optional)', 'Back by (optional)'],
   lendNote: ['Notiz (optional)', 'Note (optional)'], giveBack: ['Zurückgeben', 'Return'], lentTo: ['an', 'to'], until: ['bis', 'until'], sinceW: ['seit', 'since'],
   overdue: ['überfällig', 'overdue'], away: ['Unterwegs', 'Out'], avail: ['verfügbar', 'available'], busyHint: ['belegt', 'busy'],
+  direct: ['Standort ist selbst ein Ort (z. B. Auto): Kisten und Gegenstände direkt hinein, ohne Orte', 'The site is itself one place (e.g. a car): boxes and items go straight in, no places'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -65,7 +66,7 @@ const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
 // nesting rules (same as the server): what may sit directly inside what
 const PARENTS = { place: ['site'], box: ['place', 'box'], item: ['place', 'box'] };
-const allowedIn = (child, parent) => (PARENTS[child] || []).includes(parent);
+const allowedIn = (child, parent, parentDirect) => (PARENTS[child] || []).includes(parent) || (parent === 'site' && !!parentDirect && (child === 'box' || child === 'item'));
 
 // ---------- DOM helpers
 function h(tag, attrs, ...kids) {
@@ -352,7 +353,7 @@ async function entryView(id) {
 
   const addBtns = h('div', { class: 'row' });
   for (const k of ['item', 'box', 'place']) {
-    if (allowedIn(k, e.kind)) addBtns.append(h('a', { class: 'btn small', href: `#/new/${k}?parent=${id}`, text: '+ ' + t(k) }));
+    if (allowedIn(k, e.kind, e.direct)) addBtns.append(h('a', { class: 'btn small', href: `#/new/${k}?parent=${id}`, text: '+ ' + t(k) }));
   }
   const contHead = h('div', { class: 'panel-head' }, h('h3', { text: t('contents') }), h('span', { class: 'meta', text: String(e.children.length) }), h('span', { class: 'spacer' }), addBtns);
   const list = h('div', { class: 'list' }, e.children.map((x) => entryRow(x)));
@@ -458,7 +459,7 @@ async function pickLocation(title, opts) {
 }
 
 async function moveDialog(e) {
-  const to = await pickLocation(t('moveTo'), { exclude: e.id, kindOK: (l) => allowedIn(e.kind, l.kind) });
+  const to = await pickLocation(t('moveTo'), { exclude: e.id, kindOK: (l) => allowedIn(e.kind, l.kind, l.direct) });
   if (!to) return;
   try { await api('POST', `/api/entries/${e.id}/move`, { to: to.id }); toast(t('moved')); route(); } catch (err) { fail(err); }
 }
@@ -614,6 +615,7 @@ async function formView(o) {
   f.unit = h('input', { value: e.unit || '', placeholder: DE ? 'Stk., m …' : 'pcs, m …', maxlength: '20' });
   f.description = h('textarea', { rows: '2' }); f.description.value = e.description || '';
   f.notes = h('textarea', { rows: '2' }); f.notes.value = e.notes || '';
+  f.direct = h('input', { type: 'checkbox', checked: !!e.direct });
   f.kind = h('select', {}, ['place', 'box', 'item'].map((k) => h('option', { value: k, text: t(k), selected: k === e.kind })));
 
   const qtyFields = h('div', { class: 'qtyrow' }, field(t('quantity'), f.quantity), field(t('unit'), f.unit));
@@ -662,7 +664,7 @@ async function formView(o) {
   const showParent = () => { parentText.textContent = parent ? parent.label : t('noParent'); parentText.classList.toggle('muted', !parent); };
   showParent();
   const choose = async () => {
-    const x = await pickLocation(t('where'), { kindOK: (l) => allowedIn(e.kind, l.kind) });
+    const x = await pickLocation(t('where'), { kindOK: (l) => allowedIn(e.kind, l.kind, l.direct) });
     if (x) { const p = await api('GET', '/api/entries/' + x.id); parent = { id: p.id, label: pathText(p.path.concat([{ name: p.name }])) }; showParent(); }
   };
   const sugBox = h('div', { class: 'suggest' });
@@ -699,6 +701,7 @@ async function formView(o) {
   }
   if (editing && e.kind !== 'site') form.append(field(t('changeKind'), f.kind));
   if (e.kind !== 'site') form.append(field(e.kind === 'box' ? t('ownCode') : t('codeOpt'), f.code));
+  if (e.kind === 'site') form.append(h('label', { class: 'check field' }, f.direct, t('direct')));
   if (isLoc) form.append(field(t('description'), f.description));
   if (e.kind === 'item' || e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
   if (e.kind === 'item') form.append(h('div', { class: 'field' }, qtyBox));
@@ -710,6 +713,7 @@ async function formView(o) {
 
   const collect = () => {
     const body = { name: f.name.value, description: f.description.value, notes: f.notes.value, code: f.code.value.trim() };
+    if (e.kind === 'site') body.direct = f.direct.checked;
     if (e.kind === 'item' || e.kind === 'box') {
       body.category = f.category.value;
       body.tags = f.tags.value.split(',').map((x) => x.trim()).filter(Boolean);

@@ -21,7 +21,8 @@ var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 const mcpInstructions = `wohin is a personal inventory: everything the user owns and where it is. Entries form a tree:
 sites (homes, offices) at the top, places inside them (rooms, shelves, compartments, drawers), boxes (containers that can
 move with their content) and items (things). Nesting rules: places go directly into a site (never into another place); boxes into a
-place or another box; items into a place or a box. Nothing goes into an item, and boxes/items never sit directly in a site. Boxes and places often have a code
+place or another box; items into a place or a box. Nothing goes into an item, and boxes/items only sit directly in a site that
+is marked "direct" (itself one place, e.g. a car). Boxes and places often have a code
 printed on a label (e.g. "W-0042" or a number the user wrote on the box) – codes work wherever an id is asked for.
 
 Finding things: search_inventory (substring + typo tolerant), then get_entry for details, the full location path and
@@ -71,6 +72,7 @@ var entryFields = map[string]any{
 	"notes":       str,
 	"properties": map[string]any{"type": "object", "additionalProperties": str,
 		"description": "free facts as key → value, e.g. {\"length\": \"2 m\", \"max power\": \"60 W\"}"},
+	"direct": map[string]any{"type": "boolean", "description": "sites only: the site is itself one place (e.g. a car) – boxes and items go directly into it"},
 	"ports": map[string]any{"type": "array", "description": "items only: how it connects/fits – replaces all ports. A USB-A to USB-C cable: [{standard: USB-A, side: plug}, {standard: USB-C, side: plug}]; a remote: [{standard: AA, side: socket, count: 2}]",
 		"items": obj(map[string]any{"standard": str, "side": sideSchema, "count": integer, "label": str}, "standard", "side")},
 }
@@ -528,6 +530,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		e.Notes, _ = a.str("notes")
 		e.Props, _ = a.props()
 		e.Ports, _ = a.ports()
+		e.Direct, _ = a["direct"].(bool)
 		created, err := s.st.Create(e, who)
 		if err != nil {
 			return nil, err
@@ -559,6 +562,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		if po, ok := a.ports(); ok {
 			p.Ports = &po
+		}
+		if d, ok := a["direct"].(bool); ok {
+			p.Direct = &d
 		}
 		e, err := s.st.Update(id, p, who)
 		if err != nil {

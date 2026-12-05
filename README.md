@@ -7,7 +7,8 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **One tree of places**: sites (homes, an office, a storage unit) → places (room, shelf, compartment, drawer) →
   boxes (containers that move together with their content) → items. Places go directly into sites, boxes into places
   or other boxes (a shelf compartment is a box in a box), items into places or boxes – nothing sits loose in a site, nothing goes into an item (a toolbox with
-  content is a box). Places and boxes carry a short description of what belongs there.
+  content is a box). A site can be marked as itself one place (a car): boxes and items then go straight into it.
+  Places and boxes carry a short description of what belongs there.
 - **Items**: name, photos (downscaled and turned upright on the server), category, tags, quantity for counted things
   (screws, batteries), free properties (`connector A` = `USB-C male`), notes. Every change is in the history.
 - **Ports – how things fit together**: an item can have ports, each a standard (USB-C, HDMI, AA, E27, M4, PH2,

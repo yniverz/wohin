@@ -400,3 +400,39 @@ func TestInUseAndLoans(t *testing.T) {
 		t.Fatalf("holders %v", hs)
 	}
 }
+
+func TestDirectSite(t *testing.T) {
+	s := open(t)
+	car, err := s.Create(NewEntry{Entry: Entry{Kind: KindSite, Name: "Car", Direct: true}}, "t")
+	if err != nil || !car.Direct {
+		t.Fatal(car, err)
+	}
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	jack := mk(t, s, KindItem, "Jack", &car.ID, nil) // straight into the car
+	mk(t, s, KindBox, "Trunk box", &car.ID, nil)
+	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "x", ParentID: &home.ID}}, ""); err == nil {
+		t.Fatal("item directly in a normal site")
+	}
+	off := false
+	if _, err := s.Update(car.ID, Patch{Direct: &off}, "t"); err == nil {
+		t.Fatal("flag removed while items sit in the site")
+	}
+	if _, err := s.Move(jack.ID, home.ID, "t"); err == nil {
+		t.Fatal("moved into a normal site")
+	}
+	on := true
+	if _, err := s.Update(home.ID, Patch{Direct: &on}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Move(jack.ID, home.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	room := mk(t, s, KindPlace, "Room", &home.ID, nil)
+	if _, err := s.Update(room.ID, Patch{Direct: &on}, "t"); err == nil {
+		t.Fatal("place marked direct")
+	}
+	sites, _ := s.Children(nil)
+	if !sites[0].Direct || !sites[1].Direct {
+		t.Fatalf("summaries %+v", sites)
+	}
+}
