@@ -118,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	files := http.FileServer(http.FS(static))
 	app.HandleFunc("GET /{$}", s.index)
 	app.Handle("GET /static/", http.StripPrefix("/static/", noCache(files)))
+	app.HandleFunc("GET /static/manifest.webmanifest", s.manifest)
 	app.HandleFunc("GET /c/{code}", s.codeRedirect)
 	app.HandleFunc("GET /photos/{file}", s.photo)
 	app.HandleFunc("GET /labels/{id}", s.labelPNG) // {id}.png or {id}.lbx
@@ -225,6 +226,22 @@ func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
 	_, _ = w.Write([]byte(page))
+}
+
+// manifest is the web app manifest ("add to home screen": standalone window, icons, name from WOHIN_TITLE).
+func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": "/", "name": s.cfg.Title, "short_name": s.cfg.Title, "start_url": "/", "scope": "/",
+		"display": "standalone", "orientation": "any", "background_color": "#08090a", "theme_color": "#08090a",
+		"description": "What you own and where it is",
+		"icons": []map[string]string{
+			{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+			{"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+			{"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+		},
+	})
 }
 
 func htmlEscape(s string) string {

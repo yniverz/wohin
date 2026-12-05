@@ -85,6 +85,16 @@ func TestAuthAndAPI(t *testing.T) {
 	if r, _ := do(t, ts, req{path: "/api/me"}); r.StatusCode != 401 {
 		t.Fatal("no user", r.StatusCode)
 	}
+	// home-screen assets work without a user (the manifest is fetched without cookies), but still need the key
+	if r, b := do(t, ts, req{path: "/static/manifest.webmanifest"}); r.StatusCode != 200 || !strings.Contains(b, `"display":"standalone"`) {
+		t.Fatal("manifest", r.StatusCode, b)
+	}
+	if r, _ := do(t, ts, req{path: "/static/apple-touch-icon.png"}); r.StatusCode != 200 {
+		t.Fatal("touch icon", r.StatusCode)
+	}
+	if r, _ := do(t, ts, req{path: "/static/manifest.webmanifest", noKey: true}); r.StatusCode != 403 {
+		t.Fatal("manifest without key", r.StatusCode)
+	}
 	if r, _ := do(t, ts, req{path: "/api/me", user: "other@example.com"}); r.StatusCode != 401 {
 		t.Fatal("foreign user", r.StatusCode)
 	}

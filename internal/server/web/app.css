@@ -1,5 +1,15 @@
 /* wohin – product styles on top of Stipple (stipple.css stays unchanged). */
 
+/* app-like on phones: no double-tap zoom, no rubber-band scrolling of the page, content clear of notch and home bar */
+html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
+body { overscroll-behavior: none; }
+.app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.toasts { bottom: calc(16px + env(safe-area-inset-bottom)); }
+/* iOS zooms into any field with text under 16 px when it gets focus – keep fields at 16 px on touch screens */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+}
+
 .topbar { flex: none; }
 .topbar .brand { color: var(--text); text-decoration: none; }
 .topbar .search { flex: 1; min-width: 0; max-width: 560px; }

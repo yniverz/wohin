@@ -24,7 +24,8 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   barcodes can be linked as extra codes. Labels are 1-bit PNGs (360 dpi, QR code + code + name) or P-touch Editor
   `.lbx` files with many labels on one strip of 24 mm tape. The QR code opens the box's page; an unknown code offers to
   create or assign it.
-- **Phone first**: plain web app, camera upload, works as a home-screen app. No build step, no JavaScript framework.
+- **Phone first**: plain web app, camera upload, installable as a home-screen app (web app manifest, standalone
+  window, icons; no zooming into fields, safe areas respected). No build step, no JavaScript framework.
   UI follows the [Stipple design system](https://github.com/yniverz/stipple-design-system) (vendored v1.1.1).
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
@@ -53,7 +54,9 @@ put it behind an authenticating reverse proxy:
 | `WOHIN_DATA`, `WOHIN_LISTEN` | data directory (default `./data`, image `/data`) and listen address (default `:8080`) |
 
 The proxy must let these paths through **without** its sign-in, because MCP clients call them from their own servers
-(wohin authenticates them itself with OAuth): `/mcp`, `/token`, `/register`, `/.well-known/`. Everything else – the
+(wohin authenticates them itself with OAuth): `/mcp`, `/token`, `/register`, `/.well-known/`. Optionally also
+`/static/` (public files only: styles, scripts, icons, the web app manifest) – browsers fetch the manifest and
+home-screen icons without cookies, so behind a sign-in "add to home screen" may get no icon. Everything else – the
 UI, the API and the OAuth consent page `/authorize` – belongs behind the sign-in.
 
 ## Claude / MCP
