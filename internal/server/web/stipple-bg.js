@@ -1,4 +1,4 @@
-/*! Stipple background v1.1.0 — dot grid with drifting noise, cursor spotlight, stroking and ripples.
+/*! Stipple background v1.1.1 — dot grid with drifting noise, cursor spotlight, stroking and ripples.
  *  Part of the Stipple design system. No dependencies, no inline script needed (CSP-safe: load as a file).
  *
  *  Usage:

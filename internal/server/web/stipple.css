@@ -1,4 +1,4 @@
-/*! Stipple v1.1.0 — very dark, quiet, technical, "Apple-clean". Frosted surfaces float on a living dot grid.
+/*! Stipple v1.1.1 — very dark, quiet, technical, "Apple-clean". Frosted surfaces float on a living dot grid.
  *  Values mirror tokens/*.tokens.json. Spec: DESIGN.md. Background behaviour: stipple-bg.js.
  *  Class names are plain and semantic on purpose; products add their own classes next to these, they don't restyle them.
  */
@@ -90,8 +90,9 @@ canvas#stipple-bg {
   touch-action: none;   /* a finger drag on the background strokes the dots instead of scrolling */
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
-/* everything else sits above the canvas */
-body > :not(canvas#stipple-bg) { position: relative; z-index: 1; }
+/* everything else sits above the canvas. :where() keeps this at zero specificity, so any class can still position a
+   body child itself (.toasts stays position: fixed; without it the id inside :not() weighed (1,0,2) and won) */
+:where(body > :not(canvas#stipple-bg)) { position: relative; z-index: 1; }
 /* hint and empty-state texts on the background: dragging across them strokes the dots, never selects text */
 .empty, .bg-text { -webkit-user-select: none; user-select: none; }
 

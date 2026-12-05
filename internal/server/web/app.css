@@ -97,9 +97,6 @@
 .consent p { color: var(--muted); font-size: 13.5px; }
 .auth p { color: var(--muted); font-size: 13.5px; text-align: center; }
 dialog { width: min(560px, calc(100vw - 24px)); }
-/* Stipple's "body > :not(canvas#stipple-bg) { position: relative }" outweighs ".toasts { position: fixed }" (id in the
-   selector, specificity 1,0,2), so toasts ended up below the page. 1,1,1 wins → fixed again. */
-body > #toasts.toasts { position: fixed; z-index: 50; }
 
 @media (max-width: 860px) {
   .view { justify-content: flex-start; align-items: center; }   /* column layout: never centre vertically (would cut off the top) */

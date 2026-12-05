@@ -14,7 +14,7 @@ endpoint with its own OAuth authorization server.
 4. Identity comes from the reverse proxy's user header and is trusted **only** together with the proxy key. The open
    paths (`/mcp`, `/token`, `/register`, `/.well-known/`) never see a user – they authenticate with OAuth.
 5. UI: plain HTML/CSS/JS in `internal/server/web` (embedded), Stipple design system vendored unchanged
-   (`stipple.css`, `stipple-bg.js`, v1.1.0 – update by copying `src/` from the Stipple repo), product styles in
+   (`stipple.css`, `stipple-bg.js`, v1.1.1 – update by copying `src/` from the Stipple repo), product styles in
    `app.css`. User text only via `textContent`, no inline scripts or `style=""` attributes (strict CSP).
    UI strings in German and English (`T` in `app.js`).
 6. Keep Go dependencies minimal (today: `modernc.org/sqlite`, `golang.org/x/image`, `golang.org/x/text`, `rsc.io/qr`).

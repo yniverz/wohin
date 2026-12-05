@@ -25,7 +25,7 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   `.lbx` files with many labels on one strip of 24 mm tape. The QR code opens the box's page; an unknown code offers to
   create or assign it.
 - **Phone first**: plain web app, camera upload, works as a home-screen app. No build step, no JavaScript framework.
-  UI follows the [Stipple design system](https://github.com/yniverz/stipple-design-system) (vendored v1.1.0).
+  UI follows the [Stipple design system](https://github.com/yniverz/stipple-design-system) (vendored v1.1.1).
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
   suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
