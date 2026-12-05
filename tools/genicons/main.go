@@ -1,11 +1,12 @@
-// Command genicons renders wohin's icon in the Stipple style – a quiet dot grid on near-black whose dots light up,
-// like Stipple's spotlight, into a location pin with one bright dot where the thing is – as icon.svg and the PNGs for
-// home screens and the web app manifest:
+// Command genicons renders wohin's icon in the Stipple style – a quiet dot grid on near-black whose dots light up
+// into a shape, the way Stipple's light patches do – as icon.svg and the PNGs for home screens and the web app
+// manifest:
 //
-//	go run ./tools/genicons internal/server/web
+//	go run ./tools/genicons [-variant box|folder] internal/server/web
 package main
 
 import (
+	"flag"
 	"fmt"
 	"image"
 	"image/color"
@@ -22,60 +23,56 @@ import (
 type dot struct{ x, y, r, a float64 }
 
 const (
-	grid   = 13          // dots per row
-	step   = 1.0 / 14    // grid spacing (grid+1 gaps)
-	headX  = 7 * step    // pin head centre – on a grid point, so the "here" dot sits exactly in the hole
-	headY  = 6 * step    // ≈ 0.43
-	headR  = 3.45 * step // ≈ 0.246
-	tipY   = 12.6 * step // pin tip ≈ 0.9
-	holeR  = 1.45 * step // the hole in the pin head
-	restA  = 0.15        // resting dots (Stipple: 0.13 on a full page; a little more so they read on small icons)
-	restR  = 0.0072
-	litA   = 0.9
-	litR   = 0.0135
-	glowR  = 0.46 // spotlight radius around the pin
+	grid   = 13       // dots per row
+	step   = 1.0 / 14 // grid spacing
+	restA  = 0.14     // resting dots (Stipple: 0.13 on a full page; a little more so they read on small icons)
+	restR  = 0.0075
+	litR   = 0.0175
+	glowR  = 0.5 // soft spotlight behind the shape
 	bgHex  = "#0b0c0e"
 	dotHex = "#ebecf0"
 )
 
 var bg = color.RGBA{0x0b, 0x0c, 0x0e, 0xff}
 
-func inPin(x, y float64) bool {
-	dx, dy := x-headX, y-headY
-	d := math.Hypot(dx, dy)
-	if d <= holeR {
-		return false
-	}
-	if d <= headR {
-		return true
-	}
-	if y > headY && y <= tipY {
-		// tangent lines from the tip to the head circle bound the lower part
-		h := tipY - headY
-		half := headR * math.Sqrt(1-(headR/h)*(headR/h)) * (tipY - y) / (h - headR*headR/h)
-		return math.Abs(dx) <= half
-	}
-	return false
+// part is a block of grid cells (inclusive, 1-based like the dots) lit with brightness a; later parts win, a = 0
+// cuts a dark hole. Shapes follow the grid like everything in Stipple – dots never leave it, only light changes.
+type part struct {
+	x0, y0, x1, y1 int
+	a              float64
 }
 
-// coverage is how much of a dot's grid cell lies inside the pin (0–1): lit dots at the outline glow half,
-// which gives the pin the soft edge of a Stipple light patch instead of a hard pixel shape.
-func coverage(x, y float64) float64 {
-	const k = 7
-	in := 0
-	for j := 0; j < k; j++ {
-		for i := 0; i < k; i++ {
-			sx := x + (float64(i)+0.5)/k*step - step/2
-			sy := y + (float64(j)+0.5)/k*step - step/2
-			if inPin(sx, sy) {
-				in++
-			}
+// shapes of the variants. Box: a storage box seen from the front – bright lid, body in half light, a dark handle
+// slot. Folder: tab and back in half light, bright front.
+func shapes(variant string) (parts []part, glowY float64) {
+	switch variant {
+	case "folder":
+		return []part{
+			{3, 3, 6, 3, 0.55},   // tab
+			{3, 4, 11, 5, 0.55},  // back
+			{3, 6, 11, 10, 0.95}, // front
+		}, 0.5
+	default: // box
+		return []part{
+			{3, 3, 11, 4, 0.97}, // lid
+			{4, 5, 10, 10, 0.6}, // body
+			{6, 7, 8, 7, 0},     // handle slot
+		}, 0.48
+	}
+}
+
+func lit(i, j int, parts []part) (float64, bool) {
+	a, ok := 0.0, false
+	for _, p := range parts {
+		if i >= p.x0 && i <= p.x1 && j >= p.y0 && j <= p.y1 {
+			a, ok = p.a, p.a > 0
 		}
 	}
-	return float64(in) / (k * k)
+	return a, ok
 }
 
-func dots() []dot {
+func dots(variant string) []dot {
+	parts, gy := shapes(variant)
 	var out []dot
 	for j := 1; j <= grid; j++ {
 		for i := 1; i <= grid; i++ {
@@ -83,20 +80,12 @@ func dots() []dot {
 			// vignette like the Stipple background: dots fade toward the edges
 			edge := math.Min(math.Min(x, 1-x), math.Min(y, 1-y))
 			vig := math.Min(1, 0.3+edge*4)
-			// spotlight: dots near the pin glow a little and grow
-			g := math.Max(0, 1-math.Hypot(x-headX, y-(headY+0.1))/glowR)
+			// spotlight: dots near the shape glow a little and grow
+			g := math.Max(0, 1-math.Hypot(x-0.5, y-gy)/glowR)
 			g = g * g
-			a, r := (restA+0.2*g)*vig, restR*(1+0.5*g)
-			// lit dots of the pin, brighter toward the head like a soft patch of light
-			inHole := math.Hypot(x-headX, y-headY) < holeR+0.05*step // the hole stays dark, so "here" stands out
-			if c := coverage(x, y); c > 0 && !inHole {
-				c = math.Pow(c, 0.8)
-				near := 1 - math.Min(1, math.Hypot(x-headX, y-headY)/0.55)
-				la, lr := litA*(0.75+0.25*near), litR*(0.9+0.15*near)
-				a, r = a+(la-a)*c, r+(lr-r)*c
-			}
-			if math.Abs(x-headX) < 1e-9 && math.Abs(y-headY) < 1e-9 {
-				a, r = 1, litR*1.9 // here it is
+			a, r := (restA+0.16*g)*vig, restR*(1+0.4*g)
+			if la, ok := lit(i, j, parts); ok {
+				a, r = la, litR*(0.78+0.22*la)
 			}
 			out = append(out, dot{x, y, r, a})
 		}
@@ -104,14 +93,15 @@ func dots() []dot {
 	return out
 }
 
-func svg() string {
+func svg(variant string) string {
+	_, gy := shapes(variant)
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` + "\n")
-	fmt.Fprintf(&b, `<defs><radialGradient id="glow" cx="%.3f" cy="%.3f" r="%.3f"><stop offset="0" stop-color="%s" stop-opacity=".11"/><stop offset="1" stop-color="%s" stop-opacity="0"/></radialGradient></defs>`+"\n",
-		headX, headY+0.1, glowR, dotHex, dotHex)
+	fmt.Fprintf(&b, `<defs><radialGradient id="glow" cx="0.500" cy="%.3f" r="%.3f"><stop offset="0" stop-color="%s" stop-opacity=".1"/><stop offset="1" stop-color="%s" stop-opacity="0"/></radialGradient></defs>`+"\n",
+		gy, glowR, dotHex, dotHex)
 	fmt.Fprintf(&b, `<rect width="512" height="512" rx="112" fill="%s"/><rect width="512" height="512" rx="112" fill="url(#glow)"/>`+"\n", bgHex)
 	fmt.Fprintf(&b, `<g fill="%s">`, dotHex)
-	for _, d := range dots() {
+	for _, d := range dots(variant) {
 		fmt.Fprintf(&b, `<circle cx="%.1f" cy="%.1f" r="%.2f" fill-opacity="%.2f"/>`, d.x*512, d.y*512, d.r*512, d.a)
 	}
 	b.WriteString("</g>\n</svg>\n")
@@ -119,7 +109,8 @@ func svg() string {
 }
 
 // raster draws the icon full-bleed (iOS/Android round the corners themselves), supersampled for smooth dots.
-func raster(size int) *image.RGBA {
+func raster(variant string, size int) *image.RGBA {
+	_, gy := shapes(variant)
 	const ss = 4
 	n := size * ss
 	big := image.NewRGBA(image.Rect(0, 0, n, n))
@@ -127,11 +118,11 @@ func raster(size int) *image.RGBA {
 	for py := 0; py < n; py++ {
 		for px := 0; px < n; px++ {
 			x, y := (float64(px)+0.5)/fn, (float64(py)+0.5)/fn
-			g := math.Max(0, 1-math.Hypot(x-headX, y-(headY+0.1))/glowR) * 0.11
+			g := math.Max(0, 1-math.Hypot(x-0.5, y-gy)/glowR) * 0.1
 			big.SetRGBA(px, py, blend(bg, g))
 		}
 	}
-	for _, d := range dots() {
+	for _, d := range dots(variant) {
 		cx, cy, rr := d.x*fn, d.y*fn, d.r*fn
 		for py := int(cy - rr - 2); py <= int(cy+rr+2); py++ {
 			for px := int(cx - rr - 2); px <= int(cx+rr+2); px++ {
@@ -158,11 +149,13 @@ func blend(c color.RGBA, a float64) color.RGBA {
 }
 
 func main() {
+	variant := flag.String("variant", "box", "box or folder")
+	flag.Parse()
 	dir := "."
-	if len(os.Args) > 1 {
-		dir = os.Args[1]
+	if flag.NArg() > 0 {
+		dir = flag.Arg(0)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "icon.svg"), []byte(svg()), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "icon.svg"), []byte(svg(*variant)), 0o644); err != nil {
 		panic(err)
 	}
 	fmt.Println("wrote icon.svg")
@@ -171,7 +164,7 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		if err := png.Encode(f, raster(size)); err != nil {
+		if err := png.Encode(f, raster(*variant, size)); err != nil {
 			panic(err)
 		}
 		f.Close()
