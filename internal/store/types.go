@@ -29,6 +29,7 @@ type Type struct {
 	Units       int64    `json:"units"`           // sum of their quantities (single things count 1)
 	Thumb       string   `json:"thumb,omitempty"` // a photo of one of its items
 	Where       []string `json:"where,omitempty"` // where some of its items are (paths, in lists)
+	Via         string   `json:"via,omitempty"`   // found through one of its items (notes, label, code), not the type itself
 	Score       float64  `json:"-"`
 }
 
@@ -589,6 +590,41 @@ func (s *Store) Types(query string, limit int) ([]Type, error) {
 		}
 		irows.Close()
 		out = append(out, t)
+	}
+	// like the normal search, items count too: a match in an item's notes, label or code brings its type along
+	if len(qws) > 0 {
+		have := map[int64]bool{}
+		for _, t := range out {
+			have[t.ID] = true
+		}
+		hits, err := s.Search(query, KindItem, 30)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hits {
+			if h.TypeID == 0 || have[h.TypeID] {
+				continue
+			}
+			have[h.TypeID] = true
+			full, err := s.GetType(h.TypeID)
+			if err != nil {
+				continue
+			}
+			t := full.Type
+			names := make([]string, 0, len(h.Path))
+			for _, x := range h.Path {
+				names = append(names, x.Name)
+			}
+			t.Via = strings.Join(names, " › ")
+			if h.Label != "" {
+				t.Via = h.Label + " – " + t.Via
+			}
+			t.Score = 1
+			if h.Fuzzy {
+				t.Score = 0.5
+			}
+			out = append(out, t)
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Score != out[j].Score {

@@ -486,6 +486,14 @@ func TestTypes(t *testing.T) {
 			t.Errorf("types %q: %+v", q, ts)
 		}
 	}
+	// a match in an item's notes brings its type along (the type itself doesn't mention it)
+	notes := "node pve-v01"
+	if _, err := s.Update(pi1.ID, Patch{Notes: &notes}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := s.Types("v01", 10); len(ts) != 1 || ts[0].ID != tid || ts[0].Via == "" {
+		t.Errorf("types via item notes: %+v", ts)
+	}
 	if ts, _ := s.Types("zzz", 10); len(ts) != 0 {
 		t.Errorf("nonsense matched %+v", ts)
 	}

@@ -64,7 +64,7 @@ const T = {
   typeFields: ['Angaben zum neuen Typ (für alle Exemplare)', 'About the new type (shared by all its items)'], noInstances: ['Noch keine Exemplare.', 'No items yet.'],
   allTypes: ['Alle Typen', 'All types'], typeCount: ['Typen', 'types'],
   itemsP: ['Gegenstände', 'items'], boxesP: ['Kisten', 'boxes'], placesP: ['Orte', 'places'], withMe: ['bei mir', 'with me'],
-  more: ['Mehr…', 'More…'],
+  more: ['Mehr…', 'More…'], viaItem: ['gefunden über Exemplar', 'found via item'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -224,6 +224,8 @@ async function route() {
   closeDialog();
   document.title = document.body.dataset.title;
   if (parts[0] !== 's') $('q').value = '';
+  searchSeq++; // drop results of a search still on its way
+  const sv = $('searchview'); sv.hidden = true; sv.replaceChildren(); view().hidden = false;
   try {
     switch (parts[0]) {
       case undefined: return await home();
@@ -305,24 +307,38 @@ function eventRow(ev) {
 }
 
 // ---------- search
-let searchTimer = 0;
+// The search box shows its results over the current page instead of replacing it: clearing the box brings the page
+// back exactly as it was (a half-filled form keeps its input). Only opening a result navigates.
+let searchTimer = 0, searchSeq = 0, searchScroll = 0;
+function searchOverlay(on) {
+  const sv = $('searchview');
+  if (on === !sv.hidden) return;
+  if (on) searchScroll = window.scrollY;
+  view().hidden = on;
+  sv.hidden = !on;
+  if (!on) { sv.replaceChildren(); window.scrollTo(0, searchScroll); }
+}
 function setupSearch() {
   const q = $('q');
   q.placeholder = t('search');
   q.addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
+    searchTimer = setTimeout(async () => {
       const v = q.value.trim();
-      const target = v ? '#/s/' + encodeURIComponent(v) : '#/';
-      if (location.hash !== target) history.replaceState(null, '', target);
-      route().then(() => { q.focus(); });
+      if (!v) { searchOverlay(false); return; }
+      const seq = ++searchSeq;
+      let kids;
+      try { kids = await searchKids(v); } catch (e) { kids = [h('p', { class: 'empty', 'data-bg': true, text: e.message })]; }
+      if (seq !== searchSeq || !q.value.trim()) return; // a newer query or a cleared box won
+      searchOverlay(true);
+      $('searchview').replaceChildren(col(...kids));
+      window.scrollTo(0, 0);
     }, 220);
   });
   $('search-form').addEventListener('submit', (ev) => { ev.preventDefault(); q.blur(); });
 }
 
-async function searchView(q) {
-  if ($('q').value !== q) $('q').value = q;
+async function searchKids(q) {
   const [hits, types] = await Promise.all([api('GET', '/api/search?q=' + encodeURIComponent(q)), api('GET', '/api/types?limit=6&q=' + encodeURIComponent(q))]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: '„' + q + '“' }), h('span', { class: 'spacer' }), h('span', { class: 'meta', text: hits.length + ' ' + t('results') }));
   const list = h('div', { class: 'list' }, hits.map((x) => entryRow(x, { showPath: true })));
@@ -331,7 +347,13 @@ async function searchView(q) {
   if (types.length) kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('types') }), h('span', { class: 'spacer' }), h('a', { class: 'btn small ghost', href: '#/types', text: t('allTypes') })),
     h('div', { class: 'list' }, types.map(typeRow))));
   kids.push(panel(head, list));
-  render(...kids);
+  return kids;
+}
+
+// #/s/<query> as a page of its own (links, reload)
+async function searchView(q) {
+  if ($('q').value !== q) $('q').value = q;
+  render(...await searchKids(q));
 }
 
 // ---------- entry
@@ -778,7 +800,7 @@ async function formView(o) {
       try { lastTypes = await api('GET', '/api/types?limit=8&q=' + encodeURIComponent(q)); } catch (_) { lastTypes = []; }
       typeOpts.replaceChildren();
       for (const x of lastTypes) {
-        const sub = [x.category, x.instances ? x.instances + '× ' + (x.where || [])[0] : t('noInstances')].filter(Boolean).join(' · ');
+        const sub = [x.category, x.via ? t('viaItem') + ': ' + x.via : (x.instances ? x.instances + '× ' + (x.where || [])[0] : t('noInstances'))].filter(Boolean).join(' · ');
         typeOpts.append(h('div', { class: 'li pick', role: 'button', tabindex: '0', onmousedown: (ev) => { ev.preventDefault(); pickType(x); } },
           thumb({ thumb: x.thumb, kind: 'item' }), h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), h('span', { class: 'sub', text: sub }))));
       }
@@ -896,7 +918,7 @@ async function formView(o) {
 
 // ---------- types
 function typeRow(x) {
-  const sub = [x.category, x.instances ? x.instances + '× · ' + (x.where || []).join(' / ') : t('noInstances')].filter(Boolean).join(' · ');
+  const sub = [x.category, x.via ? t('viaItem') + ': ' + x.via : (x.instances ? x.instances + '× · ' + (x.where || []).join(' / ') : t('noInstances'))].filter(Boolean).join(' · ');
   return h('a', { class: 'li', href: '#/t/' + x.id }, thumb({ thumb: x.thumb, kind: 'item' }),
     h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }), h('span', { class: 'sub', text: sub })),
     h('span', { class: 'side' }, x.units > x.instances ? h('span', { class: 'meta', text: x.units + (x.unit ? ' ' + x.unit : '') }) : null, h('span', { class: 'badge', text: t('typeT') })));
