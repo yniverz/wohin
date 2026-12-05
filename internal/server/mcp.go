@@ -27,6 +27,15 @@ Finding things: search_inventory (substring + typo tolerant), then get_entry for
 contents. To solve a problem ("I need an adapter from A to C"), search for the relevant parts (cables, adapters,
 connectors), read their properties, and combine what exists; say exactly where each part is.
 
+How things fit together: items can have ports – a standard (USB-C, HDMI, AA, E27, M4, GEKA …) plus a side: "plug"
+(goes into something: male connector, external thread, a battery, a bit), "socket" (takes something: female connector,
+internal thread, a battery compartment, a screw head) or "neutral" (genderless, fits the same neutral). A cable or
+adapter is an item with two or more ports. find_connection searches chains of such items from the port the user has
+to the port they need ("laptop USB-C socket" → "monitor HDMI socket"); what_fits lists what fits a port or an item
+(batteries for a remote, bits for a screw). When adding cables, adapters, batteries, bulbs, screws etc., record their
+ports (list_standards shows the known names; new names are learned). Check voltages, power, lengths etc. in the
+properties yourself – the port model only knows standard and side.
+
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
 add_entry after the user agreed. Ask before deleting anything. Answer with the location path, e.g.
@@ -54,8 +63,13 @@ var entryFields = map[string]any{
 	"description": map[string]any{"type": "string", "description": "for places/boxes: what belongs there (helps future placement)"},
 	"notes":       str,
 	"properties": map[string]any{"type": "object", "additionalProperties": str,
-		"description": "free facts as key → value, e.g. {\"connector A\": \"USB-C male\", \"length\": \"2 m\"}"},
+		"description": "free facts as key → value, e.g. {\"length\": \"2 m\", \"max power\": \"60 W\"}"},
+	"ports": map[string]any{"type": "array", "description": "items only: how it connects/fits – replaces all ports. A USB-A to USB-C cable: [{standard: USB-A, side: plug}, {standard: USB-C, side: plug}]; a remote: [{standard: AA, side: socket, count: 2}]",
+		"items": obj(map[string]any{"standard": str, "side": sideSchema, "count": integer, "label": str}, "standard", "side")},
 }
+
+var sideSchema = map[string]any{"type": "string", "enum": []string{"plug", "socket", "neutral"},
+	"description": "plug = goes into something; socket = takes something; neutral = genderless"}
 
 func withFields(extra map[string]any) map[string]any {
 	out := map[string]any{}
@@ -91,6 +105,13 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"entry": ref, "code": str}, "entry", "code")},
 	{"name": "delete_entry", "description": "Delete an empty entry (it must not contain anything). Ask the user first.",
 		"inputSchema": obj(map[string]any{"entry": ref}, "entry")},
+	{"name": "find_connection", "description": "Find chains of cables/adapters in the inventory that connect the port you have to the port you need, shortest first, preferring pieces at the given site. Example: laptop has a USB-C socket, monitor has an HDMI socket → from USB-C/socket to HDMI/socket.",
+		"inputSchema": obj(map[string]any{"from_standard": str, "from_side": sideSchema, "to_standard": str, "to_side": sideSchema,
+			"site": map[string]any{"type": "string", "description": "optional: id or code of the site where the user is (pieces there first)"}}, "from_standard", "from_side", "to_standard", "to_side")},
+	{"name": "what_fits", "description": "What fits a port (standard + side) or every port of an entry: e.g. batteries for a device, a bit for a screw, a plug for a socket. One step only – use find_connection for chains.",
+		"inputSchema": obj(map[string]any{"entry": ref, "standard": str, "side": sideSchema})},
+	{"name": "list_standards", "description": "Known port standards (name, family, aliases), most used first; optional text filter.",
+		"inputSchema": obj(map[string]any{"query": str})},
 	{"name": "get_photos", "description": "The photos of an entry (small JPEGs), e.g. to see what a box contains.",
 		"inputSchema": obj(map[string]any{"entry": ref, "limit": integer}, "entry")},
 	{"name": "recent_changes", "description": "The latest changes in the inventory (added, moved, edited, deleted).",
@@ -101,6 +122,7 @@ var tools = []map[string]any{
 var readTools = map[string]bool{
 	"search_inventory": true, "get_entry": true, "list_children": true, "list_locations": true,
 	"suggest_location": true, "get_photos": true, "recent_changes": true,
+	"find_connection": true, "what_fits": true, "list_standards": true,
 }
 
 // toolsFor returns the tools a caller with this scope may use.
@@ -200,6 +222,77 @@ func (a args) strs(k string) ([]string, bool) {
 	return out, true
 }
 
+func (a args) ports() ([]store.Port, bool) {
+	raw, ok := a["ports"].([]any)
+	if !ok {
+		return nil, false
+	}
+	out := []store.Port{}
+	for _, x := range raw {
+		m, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		p := store.Port{Standard: fmt.Sprint(m["standard"]), Side: fmt.Sprint(m["side"])}
+		if m["side"] == nil {
+			p.Side = ""
+		}
+		if c, ok := m["count"].(float64); ok {
+			p.Count = int(c)
+		}
+		if l, ok := m["label"].(string); ok {
+			p.Label = l
+		}
+		out = append(out, p)
+	}
+	return out, true
+}
+
+type mcpSummaryFit struct {
+	mcpSummary
+	Port store.Port `json:"fitting_port"`
+}
+
+func fitList(fs []store.Fit) []mcpSummaryFit {
+	out := make([]mcpSummaryFit, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, mcpSummaryFit{summarize(f.Summary), f.Port})
+	}
+	return out
+}
+
+func portText(p store.Port) string {
+	t := p.Standard + " " + p.Side
+	if p.Count > 1 {
+		t += fmt.Sprintf(" ×%d", p.Count)
+	}
+	return t
+}
+
+// connectionsText renders chains for Claude: one numbered list per alternative.
+func connectionsText(conns []store.Connection) string {
+	var b strings.Builder
+	for i, c := range conns {
+		if len(c.Pieces) == 0 {
+			return "the two ports fit directly – nothing needed in between"
+		}
+		fmt.Fprintf(&b, "Option %d (%d piece(s)", i+1, len(c.Pieces))
+		if c.OffSite > 0 {
+			fmt.Fprintf(&b, ", %d at another site", c.OffSite)
+		}
+		b.WriteString("):\n")
+		for j, p := range c.Pieces {
+			loc := pathText(p.Path)
+			name := p.Name
+			if p.Code != "" {
+				name += " (" + p.Code + ")"
+			}
+			fmt.Fprintf(&b, "  %d. %s [id %d] – plug in via %s, continues as %s – in %s\n", j+1, name, p.ID, portText(p.In), portText(p.Out), loc)
+		}
+	}
+	return b.String()
+}
+
 func (a args) props() ([]store.Prop, bool) {
 	switch t := a["properties"].(type) {
 	case map[string]any:
@@ -286,7 +379,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "code": f.Code, "extra_codes": aliases,
 			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
-			"description": f.Description, "properties": props, "notes": f.Notes, "photos": len(f.Photos),
+			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
 			"contains": children, "history": hist}), nil
 	case "list_children":
 		var parent *int64
@@ -372,6 +465,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		e.Description, _ = a.str("description")
 		e.Notes, _ = a.str("notes")
 		e.Props, _ = a.props()
+		e.Ports, _ = a.ports()
 		created, err := s.st.Create(e, who)
 		if err != nil {
 			return nil, err
@@ -400,6 +494,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		if pr, ok := a.props(); ok {
 			p.Props = &pr
+		}
+		if po, ok := a.ports(); ok {
+			p.Ports = &po
 		}
 		e, err := s.st.Update(id, p, who)
 		if err != nil {
@@ -490,6 +587,64 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		content = append(content, map[string]any{"type": "text", "text": fmt.Sprintf("%d of %d photos", len(content), len(ps))})
 		return map[string]any{"content": content, "isError": false}, nil
+	case "find_connection":
+		var site int64
+		if _, ok := a.str("site"); ok {
+			id, err := s.resolve(a, "site")
+			if err != nil {
+				return nil, err
+			}
+			site = id
+		}
+		fs, _ := a.str("from_standard")
+		fd, _ := a.str("from_side")
+		ts, _ := a.str("to_standard")
+		td, _ := a.str("to_side")
+		conns, err := s.st.FindConnection(store.Endpoint{Standard: fs, Side: fd}, store.Endpoint{Standard: ts, Side: td}, store.ConnectOptions{Site: site})
+		if err != nil {
+			return nil, err
+		}
+		if len(conns) == 0 {
+			return textResult("no chain of items in the inventory connects these ports (up to 4 pieces)", false), nil
+		}
+		return textResult(connectionsText(conns), false), nil
+	case "what_fits":
+		if _, ok := a.str("entry"); ok {
+			id, err := s.resolve(a, "entry")
+			if err != nil {
+				return nil, err
+			}
+			pf, err := s.st.FitsForEntry(id)
+			if err != nil {
+				return nil, err
+			}
+			if len(pf) == 0 {
+				return textResult("this entry has no ports recorded", false), nil
+			}
+			type row struct {
+				Port store.Port      `json:"port"`
+				Fits []mcpSummaryFit `json:"fits"`
+			}
+			out := []row{}
+			for _, x := range pf {
+				out = append(out, row{x.Port, fitList(x.Fits)})
+			}
+			return jsonResult(out), nil
+		}
+		st, _ := a.str("standard")
+		sd, _ := a.str("side")
+		fs, err := s.st.FitsFor(store.Endpoint{Standard: st, Side: sd}, 0)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(fitList(fs)), nil
+	case "list_standards":
+		q, _ := a.str("query")
+		sts, err := s.st.Standards(q)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(sts), nil
 	case "recent_changes":
 		limit, _ := a.num("limit")
 		if limit <= 0 || limit > 100 {

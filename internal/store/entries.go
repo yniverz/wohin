@@ -30,6 +30,7 @@ type Entry struct {
 	Unit        string   `json:"unit,omitempty"`
 	Props       []Prop   `json:"props"`
 	Notes       string   `json:"notes,omitempty"`
+	Ports       []Port   `json:"ports"` // only items; loaded by GetFull/Export, set by Create/Update
 	Created     int64    `json:"created"`
 	Updated     int64    `json:"updated"`
 }
@@ -324,6 +325,11 @@ func refreshFTS(q queryer, id int64) error {
 	for _, p := range e.Props {
 		props = append(props, p.K+" "+p.V)
 	}
+	if ports, err := loadPorts(q, id); err == nil {
+		for _, p := range ports {
+			props = append(props, p.Standard+" "+p.Side+" "+p.Label)
+		}
+	}
 	if _, err := q.Exec(`DELETE FROM entries_fts WHERE rowid = ?`, id); err != nil {
 		return err
 	}
@@ -395,6 +401,22 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		return e, err
 	}
 	e.ID, _ = res.LastInsertId()
+	if len(e.Ports) > 0 {
+		if e.Kind != KindItem {
+			return e, userErr("only items have ports")
+		}
+		clean, ids, err := cleanPorts(tx, e.Ports)
+		if err != nil {
+			return e, err
+		}
+		if err := writePorts(tx, e.ID, clean, ids); err != nil {
+			return e, err
+		}
+		e.Ports = clean
+	}
+	if e.Ports == nil {
+		e.Ports = []Port{}
+	}
 	if err := refreshFTS(tx, e.ID); err != nil {
 		return e, err
 	}
@@ -434,6 +456,7 @@ type Patch struct {
 	Notes       *string   `json:"notes"`
 	Kind        *string   `json:"kind"`      // box <-> item <-> place (not to/from site)
 	AutoCode    bool      `json:"auto_code"` // give it the next automatic code (when it has none)
+	Ports       *[]Port   `json:"ports"`     // replaces all ports (items only)
 }
 
 // Update applies a patch.
@@ -523,6 +546,23 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 			}
 			e.Code = c
 			changed = append(changed, "code")
+		}
+	}
+	if p.Ports != nil {
+		if e.Kind != KindItem && len(*p.Ports) > 0 {
+			return e, userErr("only items have ports")
+		}
+		clean, ids, err := cleanPorts(tx, *p.Ports)
+		if err != nil {
+			return e, err
+		}
+		if err := writePorts(tx, id, clean, ids); err != nil {
+			return e, err
+		}
+		changed = append(changed, "ports")
+	} else if e.Kind != KindItem && old.Kind == KindItem {
+		if _, err := tx.Exec(`DELETE FROM ports WHERE entry_id = ?`, id); err != nil { // ports belong to items only
+			return e, err
 		}
 	}
 	if len(changed) == 0 {
@@ -853,6 +893,9 @@ func (s *Store) GetFull(id int64) (Full, error) {
 		return f, err
 	}
 	if f.Aliases, err = s.Aliases(id); err != nil {
+		return f, err
+	}
+	if f.Ports, err = s.Ports(id); err != nil {
 		return f, err
 	}
 	if f.History, err = s.History(id, 30); err != nil {

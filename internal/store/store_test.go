@@ -254,3 +254,80 @@ func TestAPITokenExpiry(t *testing.T) {
 		t.Fatal("expired token accepted")
 	}
 }
+
+func TestPortsAndConnections(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	away := mk(t, s, KindSite, "Away", nil, nil)
+	room := mk(t, s, KindPlace, "Room", &home.ID, nil)
+	far := mk(t, s, KindPlace, "Far room", &away.ID, nil)
+	port := func(std, side string) Port { return Port{Standard: std, Side: side} }
+	mkp := func(name string, parent int64, ports ...Port) Entry {
+		e, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: name, ParentID: &parent, Ports: ports}}, "t")
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return e
+	}
+	// aliases resolve to the canonical name
+	c := mkp("A-C cable", room.ID, port("usb typ a", SidePlug), port("Type-C", SidePlug))
+	if c.Ports[0].Standard != "USB-A" || c.Ports[1].Standard != "USB-C" {
+		t.Fatalf("canonical ports %+v", c.Ports)
+	}
+	mkp("C-HDMI adapter", room.ID, port("USB-C", SideSocket), port("HDMI", SidePlug))
+	mkp("HDMI coupler", far.ID, Port{Standard: "HDMI", Side: SideSocket, Count: 2})
+	mkp("HDMI cable", far.ID, port("HDMI", SidePlug), port("HDMI", SidePlug))
+	mkp("AA battery", room.ID, port("Mignon", SidePlug))
+	remote := mkp("Remote", room.ID, Port{Standard: "AA", Side: SideSocket, Count: 2})
+	// a brand-new standard is learned
+	mkp("Odd plug", room.ID, port("Foo-7", SidePlug), port("Foo-7", SidePlug))
+	if canon, _ := s.ResolveStandard("foo 7"); canon != "Foo-7" {
+		t.Fatalf("learned standard = %q", canon)
+	}
+
+	// laptop USB-A socket → monitor HDMI socket: A-C cable + C-HDMI adapter
+	conns, err := s.FindConnection(Endpoint{"USB-A", SideSocket}, Endpoint{"HDMI", SideSocket}, ConnectOptions{Site: home.ID})
+	if err != nil || len(conns) == 0 {
+		t.Fatalf("no connection: %v", err)
+	}
+	if n := len(conns[0].Pieces); n != 2 || conns[0].Pieces[0].Name != "A-C cable" || conns[0].Pieces[1].Name != "C-HDMI adapter" || conns[0].OffSite != 0 {
+		t.Fatalf("best = %+v", conns[0])
+	}
+	// HDMI plug → HDMI plug needs the coupler (socket ×2 – one port used twice)
+	conns, _ = s.FindConnection(Endpoint{"HDMI", SidePlug}, Endpoint{"HDMI", SidePlug}, ConnectOptions{})
+	if len(conns) == 0 || conns[0].Pieces[0].Name != "HDMI coupler" {
+		t.Fatalf("coupler: %+v", conns)
+	}
+	// direct fit
+	conns, _ = s.FindConnection(Endpoint{"HDMI", SidePlug}, Endpoint{"HDMI", SideSocket}, ConnectOptions{})
+	if len(conns) != 1 || len(conns[0].Pieces) != 0 {
+		t.Fatalf("direct: %+v", conns)
+	}
+	// batteries are not chain links
+	if conns, _ := s.FindConnection(Endpoint{"AA", SideSocket}, Endpoint{"AA", SideSocket}, ConnectOptions{}); len(conns) != 0 {
+		t.Fatalf("battery used as link: %+v", conns)
+	}
+	// what fits the remote? the AA battery
+	pf, err := s.FitsForEntry(remote.ID)
+	if err != nil || len(pf) != 1 || len(pf[0].Fits) != 1 || pf[0].Fits[0].Name != "AA battery" {
+		t.Fatalf("fits: %+v %v", pf, err)
+	}
+	// search finds items by their ports
+	if hits, _ := s.Search("hdmi", "", 10); len(hits) < 3 {
+		t.Fatalf("port search: %+v", hits)
+	}
+	// ports only on items; switching to box drops them
+	k := KindBox
+	if _, err := s.Update(remote.ID, Patch{Kind: &k}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Ports(remote.ID); len(p) != 0 {
+		t.Fatalf("box kept ports: %+v", p)
+	}
+	if _, err := s.FindConnection(Endpoint{"Nope", SidePlug}, Endpoint{"HDMI", SidePlug}, ConnectOptions{}); err == nil {
+		t.Fatal("unknown standard accepted")
+	}
+	if NormalizeStandard("Hohlstecker 5,5×2,1") != NormalizeStandard("hohlstecker 5.5x2.1") {
+		t.Fatal("normalize")
+	}
+}

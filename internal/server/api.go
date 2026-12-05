@@ -371,6 +371,54 @@ func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// ---- ports: standards, connections, fits
+
+func (s *Server) standards(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.Standards(r.URL.Query().Get("q"))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	site, _ := strconv.ParseInt(q.Get("site"), 10, 64)
+	maxPieces, _ := strconv.Atoi(q.Get("max"))
+	out, err := s.st.FindConnection(store.Endpoint{Standard: q.Get("from_standard"), Side: q.Get("from_side")},
+		store.Endpoint{Standard: q.Get("to_standard"), Side: q.Get("to_side")}, store.ConnectOptions{Site: site, MaxPieces: maxPieces})
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) fits(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	out, err := s.st.FitsFor(store.Endpoint{Standard: q.Get("standard"), Side: q.Get("side")}, 0)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) entryFits(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	out, err := s.st.FitsForEntry(id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 // ---- named API tokens for headless MCP clients (created here, used only at /mcp)
 
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {

@@ -454,13 +454,16 @@ func (s *Store) ExportAll() (Export, error) {
 		ex.Entries = append(ex.Entries, e)
 	}
 	rows.Close()
-	for _, e := range ex.Entries {
+	for i, e := range ex.Entries {
 		key := fmt.Sprint(e.ID)
 		if a, err := s.Aliases(e.ID); err == nil && len(a) > 0 {
 			ex.Aliases[key] = a
 		}
 		if p, err := s.Photos(e.ID); err == nil && len(p) > 0 {
 			ex.Photos[key] = p
+		}
+		if p, err := s.Ports(e.ID); err == nil && len(p) > 0 {
+			ex.Entries[i].Ports = p
 		}
 	}
 	rows2, err := s.db.Query(`SELECT id, entry_id, entry_name, at, action, detail, actor FROM history ORDER BY id`)

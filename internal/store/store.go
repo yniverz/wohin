@@ -148,6 +148,10 @@ func Open(cfg Config) (*Store, error) {
 		return nil, err
 	}
 	st := &Store{db: db, cfg: cfg, now: time.Now}
+	if err := st.ensurePorts(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
 	if err := st.ensureTokenTable(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)

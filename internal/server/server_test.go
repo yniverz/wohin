@@ -265,7 +265,7 @@ func TestAPITokens(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(body), &lst)
-	if len(lst.Result.Tools) != 7 {
+	if len(lst.Result.Tools) != 10 {
 		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
 	}
 	for _, tl := range lst.Result.Tools {
@@ -284,6 +284,19 @@ func TestAPITokens(t *testing.T) {
 	_, body = call(rw, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"Lamp","parent":"2"}}}`)
 	if !strings.Contains(body, `added`) || strings.Contains(body, `"isError":true`) {
 		t.Fatal(body)
+	}
+	// ports + chain search through MCP
+	call(rw, `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"USB-C to HDMI","parent":"2","ports":[{"standard":"usb typ c","side":"socket"},{"standard":"HDMI","side":"plug"}]}}}`)
+	_, body = call(ro, `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"find_connection","arguments":{"from_standard":"USB-C","from_side":"plug","to_standard":"HDMI","to_side":"socket"}}}`)
+	if !strings.Contains(body, "USB-C to HDMI") || !strings.Contains(body, "Option 1") {
+		t.Fatal("find_connection", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"what_fits","arguments":{"standard":"HDMI","side":"socket"}}}`)
+	if !strings.Contains(body, "USB-C to HDMI") {
+		t.Fatal("what_fits", body)
+	}
+	if r, b := do(t, ts, req{path: "/api/connect?from_standard=USB-C&from_side=plug&to_standard=HDMI&to_side=socket", user: me}); r.StatusCode != 200 || !strings.Contains(b, "USB-C to HDMI") {
+		t.Fatal("api connect", b)
 	}
 	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	if !strings.Contains(body, `"actor":"token:agent write"`) {

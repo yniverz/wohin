@@ -17,8 +17,8 @@ const T = {
   tags: ['Tags (mit Komma getrennt)', 'Tags (comma separated)'], quantity: ['Menge', 'Quantity'], unit: ['Einheit', 'Unit'],
   counted: ['Wird gezählt (z. B. Schrauben, Batterien)', 'Counted (e.g. screws, batteries)'],
   description: ['Was gehört hier hinein?', 'What belongs here?'], descItem: ['Beschreibung', 'Description'], notes: ['Notizen', 'Notes'],
-  props: ['Eigenschaften', 'Properties'], addProp: ['Eigenschaft hinzufügen', 'Add property'], key: ['z. B. Anschluss A', 'e.g. connector A'],
-  value: ['z. B. USB-C Stecker', 'e.g. USB-C male'], where: ['Wo?', 'Where?'], choose: ['Auswählen', 'Choose'],
+  props: ['Eigenschaften', 'Properties'], addProp: ['Eigenschaft hinzufügen', 'Add property'], key: ['z. B. Länge', 'e.g. length'],
+  value: ['z. B. 2 m', 'e.g. 2 m'], where: ['Wo?', 'Where?'], choose: ['Auswählen', 'Choose'],
   noParent: ['Noch kein Ort gewählt', 'No place chosen yet'], suggestions: ['Wohin damit? Hier liegt Ähnliches:', 'Where to? Similar things are here:'],
   autoCode: ['Automatischer Code', 'Automatic code'], ownCode: ['Eigene Beschriftung, z. B. 12 oder K3 (leer = automatisch)', 'Own marking, e.g. 12 or K3 (empty = automatic)'],
   codeOpt: ['Code (optional, z. B. die Nummer auf der Kiste)', 'Code (optional, e.g. the number on the box)'],
@@ -42,6 +42,14 @@ const T = {
   expNever: ['läuft nie ab', 'never expires'], expDays: ['Tage', 'days'], createTok: ['Token erstellen', 'Create token'],
   tokOnce: ['Nur jetzt sichtbar – kopiere ihn jetzt. wohin speichert nur einen Hash.', 'Shown only now – copy it. wohin stores only a hash.'],
   expires: ['läuft ab', 'expires'], never: ['nie', 'never'], created: ['erstellt', 'created'],
+  ports: ['Anschlüsse', 'Ports'], addPort: ['Anschluss hinzufügen', 'Add port'], standard: ['Standard, z. B. USB-C, AA, E27', 'Standard, e.g. USB-C, AA, E27'],
+  plug: ['Stecker', 'plug'], socket: ['Buchse', 'socket'], neutral: ['neutral', 'neutral'], count: ['Anzahl', 'Count'],
+  portsHint: ['Stecker = steckt in etwas (auch Batterie, Bit, Außengewinde) · Buchse = nimmt etwas auf (Batteriefach, Schraubenkopf, Innengewinde) · neutral = zwittrig', 'plug = goes into something (also a battery, bit, external thread) · socket = takes something (battery compartment, screw head, internal thread) · neutral = genderless'],
+  whatFits: ['Was passt?', 'What fits?'], fitsNone: ['Nichts im Bestand.', 'Nothing in the inventory.'], connect: ['Verbinden', 'Connect'],
+  connectHint: ['Welche Kabel und Adapter verbinden, was du hast, mit dem, was du brauchst? Beispiel: Laptop hat eine USB-C-Buchse, Monitor eine HDMI-Buchse.', 'Which cables and adapters connect what you have with what you need? Example: laptop has a USB-C socket, monitor has an HDMI socket.'],
+  from: ['Von (was du hast)', 'From (what you have)'], to: ['Nach (was du brauchst)', 'To (what you need)'], preferSite: ['Teile bevorzugt aus', 'Prefer pieces from'], anySite: ['egal wo', 'anywhere'],
+  find: ['Suchen', 'Search'], resultsTitle: ['Ergebnis', 'Result'], noChain: ['Keine Kette aus deinen Sachen gefunden (bis 4 Teile).', 'No chain of your things found (up to 4 pieces).'], direct: ['Passt direkt – nichts dazwischen nötig.', 'Fits directly – nothing needed in between.'],
+  option: ['Möglichkeit', 'Option'], pieces: ['Teile', 'pieces'], otherSite: ['an anderem Standort', 'at another site'], via: ['rein', 'in'], out: ['raus', 'out'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -192,6 +200,7 @@ async function route() {
       case 'edit': return await formView({ id: +parts[1] });
       case 'code': return await codeView(parts.slice(1).join('/'));
       case 'labels': return await labelsView();
+      case 'connect': return await connectView(params);
       case 'settings': return await settingsView();
       default: location.hash = '#/';
     }
@@ -277,6 +286,10 @@ async function entryView(id) {
   if (info.length) head.append(h('div', { class: 'row' }, info));
   if (e.description) head.append(h('p', { class: 'desc', text: e.description }));
   if (e.props.length) head.append(h('table', { class: 'kv' }, e.props.map((p) => h('tr', {}, h('td', { text: p.k }), h('td', { text: p.v })))));
+  if (e.ports && e.ports.length) {
+    head.append(h('div', { class: 'row' }, h('span', { class: 'meta', text: t('ports') + ':' }),
+      e.ports.map((p) => h('a', { class: 'tag porttag', href: `#/connect?fs=${encodeURIComponent(p.standard)}&fd=${p.side}`, text: portLabel(p) }))));
+  }
   if (e.notes) head.append(h('p', { class: 'notes', text: e.notes }));
   if (e.aliases.length) head.append(h('div', { class: 'row' }, h('span', { class: 'meta', text: t('aliases') + ':' }),
     e.aliases.map((a) => h('span', { class: 'codetag', text: a.code }))));
@@ -288,6 +301,7 @@ async function entryView(id) {
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => labelDialog(e), text: t('label') }) : null,
     h('button', { class: 'small', onclick: () => aliasDialog(e), text: t('addAlias') }),
+    e.ports && e.ports.length ? h('button', { class: 'small', onclick: () => fitsDialog(e), text: t('whatFits') }) : null,
     h('span', { class: 'spacer' }),
     !e.children.length ? h('button', { class: 'small ghost danger', onclick: () => delEntry(e), text: t('del') }) : null);
   head.append(actions);
@@ -527,6 +541,14 @@ async function codeView(code) {
 // ---------- create / edit form
 let vocab = null;
 async function getVocab() { if (!vocab) vocab = await api('GET', '/api/vocab'); return vocab; }
+let standardsCache = null;
+async function getStandards() { if (!standardsCache) standardsCache = await api('GET', '/api/standards'); return standardsCache; }
+const sideText = (side) => t(side);
+function portLabel(p) { return p.standard + ' · ' + sideText(p.side) + (p.count > 1 ? ' ×' + p.count : '') + (p.label ? ' (' + p.label + ')' : ''); }
+function standardsList(id, stds) { return h('datalist', { id }, stds.map((x) => h('option', { value: x.name, label: x.family || null }))); }
+function sideSelect(value) {
+  return h('select', { 'aria-label': 'side' }, ['plug', 'socket', 'neutral'].map((k) => h('option', { value: k, text: sideText(k), selected: k === value })));
+}
 
 async function formView(o) {
   const editing = !!o.id;
@@ -570,6 +592,25 @@ async function formView(o) {
     props.append(row);
   };
   e.props.forEach((p) => addProp(p.k, p.v));
+
+  const stds = e.kind === 'item' ? await getStandards() : [];
+  const ports = h('div', { class: 'portrows' });
+  const addPort = (p) => {
+    p = p || { standard: '', side: 'plug', count: 1 };
+    const std = h('input', { value: p.standard, list: 'stdl', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
+    const side = sideSelect(p.side);
+    const count = h('input', { type: 'number', min: '1', max: '999', value: p.count || 1, 'aria-label': t('count'), inputmode: 'numeric' });
+    std.addEventListener('change', () => {
+      const v = std.value.trim().toLowerCase();
+      const hit = stds.find((x) => x.name.toLowerCase() === v || (x.aliases || []).some((a) => a.toLowerCase() === v));
+      if (hit) { std.value = hit.name; if (hit.neutral) side.value = 'neutral'; }
+    });
+    const row = h('div', { class: 'portrow' }, std, side, count,
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
+    ports.append(row);
+    return std;
+  };
+  (e.ports || []).forEach((p) => addPort(p));
 
   // photos picked before saving: previews now, upload after the entry exists
   const pending = [];
@@ -624,6 +665,8 @@ async function formView(o) {
   if (isLoc) form.append(field(t('description'), f.description));
   if (e.kind === 'item' || e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
   if (e.kind === 'item') form.append(h('div', { class: 'field' }, qtyBox));
+  if (e.kind === 'item') form.append(h('div', { class: 'field' }, h('label', { text: t('ports') }), standardsList('stdl', stds), ports,
+    h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => addPort().focus() }), h('p', { class: 'meta', text: t('portsHint') })));
   if (e.kind === 'item') form.append(h('div', { class: 'field' }, h('label', { text: t('props') }), props, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => addProp() })));
   if (e.kind === 'item') form.append(field(t('descItem'), f.description));
   form.append(field(t('notes'), f.notes));
@@ -636,6 +679,10 @@ async function formView(o) {
     }
     if (e.kind === 'item') {
       body.props = Array.from(props.children).map((r) => { const [k, v] = r.querySelectorAll('input'); return { k: k.value, v: v.value }; }).filter((p) => p.k || p.v);
+      body.ports = Array.from(ports.children).map((r) => {
+        const [std, cnt] = r.querySelectorAll('input');
+        return { standard: std.value.trim(), side: r.querySelector('select').value, count: Math.max(1, parseInt(cnt.value || '1', 10)) };
+      }).filter((p) => p.standard);
       if (f.counted.checked) body.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
       body.unit = f.counted.checked ? f.unit.value : '';
     }
@@ -661,7 +708,7 @@ async function formView(o) {
         id = x.id;
         if (pending.length) await uploadPhotos(id, pending, null);
       }
-      vocab = null;
+      vocab = null; standardsCache = null;
       toast(t('saved'));
       if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}&t=${Date.now()}`; return; }
       location.hash = '#/e/' + id;
@@ -676,6 +723,61 @@ async function formView(o) {
   form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT' && ev.target.type !== 'file') { ev.preventDefault(); save(false); } });
   if (!editing) setTimeout(() => f.name.focus(), 50);
   loadSug();
+}
+
+// ---------- what fits / connect
+async function fitsDialog(e) {
+  const pf = await api('GET', `/api/entries/${e.id}/fits`).catch((err) => { fail(err); return null; });
+  if (!pf) return;
+  const body = h('div', {});
+  for (const x of pf) {
+    body.append(h('h3', { class: 'field', text: portLabel(x.port) }));
+    const list = h('div', { class: 'list' }, x.fits.map((f) => entryRow(f, { showPath: true })));
+    if (!x.fits.length) list.append(h('div', { class: 'empty-li', text: t('fitsNone') }));
+    body.append(list);
+  }
+  openDialog(t('whatFits') + ' – ' + e.name, body);
+}
+
+async function connectView(params) {
+  const [stds, sites] = await Promise.all([getStandards(), api('GET', '/api/entries')]);
+  const fs = h('input', { value: params.get('fs') || '', list: 'stdc', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('from') });
+  const fd = sideSelect(params.get('fd') || 'socket');
+  const tsI = h('input', { value: params.get('ts') || '', list: 'stdc', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('to') });
+  const td = sideSelect(params.get('td') || 'socket');
+  const site = h('select', { 'aria-label': t('preferSite') }, h('option', { value: '', text: t('anySite') }), sites.map((x) => h('option', { value: x.id, text: x.name })));
+  const lastSite = localStorage.getItem('wohin.site');
+  if (lastSite) site.value = lastSite;
+  const results = h('div', { class: 'panel-body' });
+  const run = async () => {
+    if (!fs.value.trim() || !tsI.value.trim()) return;
+    localStorage.setItem('wohin.site', site.value);
+    history.replaceState(null, '', `#/connect?fs=${encodeURIComponent(fs.value.trim())}&fd=${fd.value}&ts=${encodeURIComponent(tsI.value.trim())}&td=${td.value}`);
+    results.replaceChildren(h('p', { class: 'muted pulsing', text: t('loading') }));
+    try {
+      const qs = new URLSearchParams({ from_standard: fs.value.trim(), from_side: fd.value, to_standard: tsI.value.trim(), to_side: td.value, site: site.value });
+      const conns = await api('GET', '/api/connect?' + qs);
+      results.replaceChildren();
+      if (!conns.length) { results.append(h('p', { class: 'muted', text: t('noChain') })); return; }
+      if (conns.length === 1 && !conns[0].pieces.length) { results.append(h('p', { text: t('direct') })); return; }
+      conns.forEach((c, i) => {
+        results.append(h('h3', { class: i ? 'field' : null, text: `${t('option')} ${i + 1} · ${c.pieces.length} ${t('pieces')}${c.off_site ? ' · ' + c.off_site + ' ' + t('otherSite') : ''}` }));
+        results.append(h('div', { class: 'list' }, c.pieces.map((p) => {
+          const row = entryRow(p, { showPath: true });
+          row.querySelector('.main').append(h('span', { class: 'sub', text: `${t('via')}: ${portLabel(p.in)} → ${t('out')}: ${portLabel(p.out)}` }));
+          return row;
+        })));
+      });
+    } catch (err) { results.replaceChildren(h('p', { class: 'muted', text: err.message })); }
+  };
+  const form = h('div', { class: 'panel-body form' }, h('p', { class: 'muted', text: t('connectHint') }), standardsList('stdc', stds),
+    h('div', { class: 'field' }, h('label', { text: t('from') }), h('div', { class: 'portrow two-col' }, fs, fd)),
+    h('div', { class: 'field' }, h('label', { text: t('to') }), h('div', { class: 'portrow two-col' }, tsI, td)),
+    h('div', { class: 'field' }, h('label', { text: t('preferSite') }), site));
+  const foot = h('div', { class: 'panel-foot' }, h('button', { class: 'primary', text: t('find'), onclick: run }));
+  form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); run(); } });
+  render(h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h3', { text: t('connect') })), form, foot), panel(t('resultsTitle'), results));
+  if (fs.value && tsI.value) run();
 }
 
 // ---------- settings
@@ -727,6 +829,7 @@ async function settingsView() {
 // ---------- start
 function start() {
   $('nav-settings').textContent = t('settings');
+  $('nav-connect').textContent = t('connect');
   $('dlg-close').textContent = t('close');
   $('dlg-close').addEventListener('click', closeDialog);
   document.documentElement.lang = DE ? 'de' : 'en';

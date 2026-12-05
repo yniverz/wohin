@@ -27,7 +27,9 @@ endpoint with its own OAuth authorization server.
   `allowedParents` – mirrored in `app.js` `PARENTS`), codes
   (`code_norm` unique; extra codes in `aliases`; uniqueness across both via `codeOwner`), photos (downscale + EXIF
   orientation, files in `photos/`), history, search (FTS5 trigram table `entries_fts` maintained by `refreshFTS`, plus
-  a fuzzy fallback with trigram Dice + edit distance), suggestions, export, OAuth state.
+  a fuzzy fallback with trigram Dice + edit distance), suggestions, export, OAuth state + API tokens (`oauth.go`),
+  ports (`ports.go`: standards with aliases + seed catalogue, `NormalizeStandard`, sides plug/socket/neutral) and the
+  chain search / what-fits (`connect.go`, BFS over items with ≥ 2 port slots, respects quantity).
 - `internal/label`: label PNG (1-bit, 360 dpi pHYs, QR via `rsc.io/qr`, Go fonts) and `.lbx` (STORE zip of label.xml,
   prop.xml, 32-bit BMPs; 24 mm tape, PT-P700 band of 18 mm).
 - `internal/server`: routes and auth (`server.go`), JSON API + labels (`api.go`), OAuth 2.1 AS (`oauth.go`),

@@ -10,6 +10,14 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   content is a box). Places and boxes carry a short description of what belongs there.
 - **Items**: name, photos (downscaled and turned upright on the server), category, tags, quantity for counted things
   (screws, batteries), free properties (`connector A` = `USB-C male`), notes. Every change is in the history.
+- **Ports – how things fit together**: an item can have ports, each a standard (USB-C, HDMI, AA, E27, M4, PH2,
+  GEKA, Canon RF …) plus a side – *plug* (goes into something: male connector, battery, bit, external thread),
+  *socket* (takes something: female connector, battery compartment, screw head, internal thread) or *neutral*
+  (genderless). Cables and adapters are items with two or more ports, so **Connect** finds chains from what you have
+  to what you need ("USB-C socket → HDMI socket": adapter + HDMI cable), shortest first, preferring things at your
+  site, never using an item more often than you own it. **What fits?** lists e.g. the batteries for a remote.
+  Standards come with a small starting catalogue plus aliases ("USB Typ C" = "USB-C") and are learned as you type
+  new ones; voltages, wattage etc. stay free properties.
 - **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
   extra codes match exactly.
 - **Codes and labels**: boxes get an automatic code (`W-0042`) or the one you wrote on them (`12`, `K3`). Existing
@@ -20,7 +28,8 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   UI follows the [Stipple design system](https://github.com/yniverz/stipple-design-system) (vendored v1.1.0).
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
-  suggest a location, add, update, move, adjust quantity, link codes, delete (empty entries only), photos, recent changes.
+  suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
+  delete (empty entries only), photos, recent changes.
 
 ## Run
 
@@ -59,7 +68,7 @@ Connector URL: `https://<your wohin>/mcp`.
 `POST /api/tokens` with `{"name": "…", "scope": "read" | "write", "expires_days": 0}` (same auth as the UI: proxy key,
 signed-in user, header `X-Wohin: 1`). The response carries the token once (`wht_…`); send it as
 `Authorization: Bearer <token>` to `/mcp`. Read-only tokens only see and may only call the read tools (search, get,
-list, locations, suggestions, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
+list, locations, suggestions, connections, what fits, standards, photos, recent changes). Tokens work only at `/mcp`, never for the UI or the API; they
 can be revoked under Settings (`DELETE /api/tokens/<id>`).
 
 Connected clients are listed (and can be disconnected) under Settings. Only hashes of tokens are stored; access tokens

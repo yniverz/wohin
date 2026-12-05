@@ -61,6 +61,11 @@
 .form .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 8px; }
 .props { display: flex; flex-direction: column; gap: 8px; }
 .props .prop { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; }
+.portrows { display: flex; flex-direction: column; gap: 8px; }
+.portrow { display: grid; grid-template-columns: minmax(0, 1fr) 110px 70px auto; gap: 8px; }
+.portrow.two-col { grid-template-columns: minmax(0, 1fr) 120px; }
+.porttag { text-decoration: none; }
+.porttag:hover { color: var(--text); border-color: var(--line-hi); }
 .parentbox { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); min-height: 42px; }
 .parentbox .p { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .suggest { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
