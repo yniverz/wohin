@@ -395,6 +395,11 @@ func TestAPITokens(t *testing.T) {
 		t.Fatal("get_entry accessory", body)
 	}
 	_, body = call(rw, `{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"take_out_accessory","arguments":{"entry":"10"}}}`)
+	if !strings.Contains(body, "needs a new place") {
+		t.Fatal("take out without a place", body)
+	}
+	call(rw, `{"jsonrpc":"2.0","id":48,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"box","name":"Drawer","parent":"2"}}}`)
+	_, body = call(rw, `{"jsonrpc":"2.0","id":49,"method":"tools/call","params":{"name":"take_out_accessory","arguments":{"entry":"10","to":"11"}}}`)
 	if !strings.Contains(body, "taken out") {
 		t.Fatal("take out", body)
 	}
@@ -459,6 +464,22 @@ func TestAccessoryAPI(t *testing.T) {
 	_, b := do(t, ts, req{path: "/api/entries/4", user: me})
 	if !strings.Contains(b, `"accessories":[`) || !strings.Contains(b, "USB mini cable") || !strings.Contains(b, "Power adapter") {
 		t.Fatal("main item accessories", b)
+	}
+	// the main item is in use: attaching joins by default, join_use=false declines; take-out needs a place
+	if c, b := post("/api/entries/4/uses", `{"project":"Labels","with_accessories":false}`); c != 201 {
+		t.Fatal("use", c, b)
+	}
+	if c, b := post("/api/entries/6/attach", `{"to":4,"join_use":false}`); c != 200 || strings.Contains(b, `"joined"`) || strings.Contains(b, `"in_use":true`) {
+		t.Fatal("attach declined", c, b)
+	}
+	if c, b := post("/api/entries/5/attach", `{"to":4}`); c != 200 || !strings.Contains(b, `"joined":["in use for Labels"]`) {
+		t.Fatal("attach joined", c, b)
+	}
+	if c, b := post("/api/entries", `{"kind":"item","name":"Charger","goes_with":4}`); c != 201 || !strings.Contains(b, `"joined":["in use for Labels"]`) {
+		t.Fatal("create joined", c, b)
+	}
+	if c, b := post("/api/entries/5/take-out", `{}`); c != 400 || !strings.Contains(b, "needs a new place") {
+		t.Fatal("take out without place", c, b)
 	}
 	// regression guard for the UI: a dialog's close listener must ignore the close event of the dialog shown before
 	// (opening a picker from the "More…" menu once ended the picker before anything was picked)

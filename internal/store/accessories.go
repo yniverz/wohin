@@ -32,8 +32,23 @@ func (s *Store) ensureAccessories() error {
 	}); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS entries_goes_with ON entries(goes_with)`)
-	return err
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS entries_goes_with ON entries(goes_with)`); err != nil {
+		return err
+	}
+	// since 0.11 taking out always names another place: one still lying with its main item is attached
+	var done string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'takeout_v1'`).Scan(&done); errors.Is(err, sql.ErrNoRows) {
+		if _, err := s.db.Exec(`UPDATE entries SET attached = 1 WHERE goes_with IS NOT NULL AND attached = 0
+			AND parent_id = (SELECT m.parent_id FROM entries m WHERE m.id = entries.goes_with)`); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`INSERT INTO meta(key, value) VALUES ('takeout_v1', '1')`); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // addColumns adds the columns a table does not have yet.
@@ -91,15 +106,145 @@ func accessoryIDs(q queryer, mainID int64, attachedOnly bool) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// Attach makes an item an accessory of another item and puts it with it (also: putting a taken-out accessory back).
+// JoinOpts: when an accessory is attached to a main item that is in use or lent, it joins that use / loan (a linked
+// use or loan, as if it had been attached when the main item was marked) – unless declined. nil = yes.
+type JoinOpts struct {
+	JoinUse  *bool `json:"join_use"`
+	JoinLoan *bool `json:"join_loan"`
+}
+
+// AttachResult is the attached accessory plus what it joined.
+type AttachResult struct {
+	Entry
+	Joined  []string `json:"joined,omitempty"`  // "in use for X", "lent to Y"
+	Skipped []string `json:"skipped,omitempty"` // the main item's use/loan it could not join, and why
+}
+
+// Attach makes an item an accessory of another item (joining its use/loan, the default).
 func (s *Store) Attach(accID, mainID int64, actor string) (Entry, error) {
+	r, err := s.AttachJoin(accID, mainID, JoinOpts{}, actor)
+	return r.Entry, err
+}
+
+// AttachJoin makes an item an accessory of another item and puts it with it (also: putting a taken-out accessory
+// back). If the main item is in use or lent, the accessory joins that unless j declines it.
+func (s *Store) AttachJoin(accID, mainID int64, j JoinOpts, actor string) (AttachResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return Entry{}, err
+		return AttachResult{}, err
 	}
 	defer tx.Rollback()
+	acc, err := s.attachTx(tx, accID, mainID, actor)
+	if err != nil {
+		return AttachResult{Entry: acc}, err
+	}
+	res := AttachResult{Entry: acc}
+	if res.Joined, res.Skipped, err = s.joinMain(tx, accID, mainID, j, actor); err != nil {
+		return res, err
+	}
+	if res.Entry, err = getEntry(tx, accID); err != nil {
+		return res, err
+	}
+	return res, tx.Commit()
+}
+
+// joinMain lets a freshly attached accessory join its main item's open use and open loan (the first of each).
+func (s *Store) joinMain(tx queryer, accID, mainID int64, j JoinOpts, actor string) (joined, skipped []string, err error) {
+	no := false
+	if wantAccessories(j.JoinUse) {
+		us, err := queryUses(tx, `WHERE u.entry_id = ? AND u.ended IS NULL`, mainID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(us) > 0 {
+			u := us[0]
+			var pid *int64
+			if u.ProjectID != nil {
+				p := *u.ProjectID
+				pid = &p
+			}
+			what := "in use"
+			if u.Project != "" {
+				what += " for " + u.Project
+			}
+			_, err := s.startUse(tx, accID, UseRequest{ProjectID: pid, WithAccessories: &no, withUse: u.ID}, actor)
+			if isUserErr(err) {
+				skipped = append(skipped, what+": "+err.Error())
+			} else if err != nil {
+				return nil, nil, err
+			} else {
+				joined = append(joined, what)
+			}
+		}
+	}
+	if wantAccessories(j.JoinLoan) {
+		var ls []Loan
+		rows, err := tx.Query(`SELECT `+loanCols+` FROM loans WHERE entry_id = ? AND returned IS NULL ORDER BY since, id`, mainID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			l, err := scanLoan(rows)
+			if err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			ls = append(ls, l)
+		}
+		rows.Close()
+		if len(ls) > 0 {
+			l := ls[0]
+			what := "lent to " + l.Holder
+			_, err := s.lendTx(tx, accID, LendRequest{Holder: l.Holder, Due: l.Due, WithAccessories: &no, withLoan: l.ID}, actor)
+			if isUserErr(err) {
+				skipped = append(skipped, what+": "+err.Error())
+			} else if err != nil {
+				return nil, nil, err
+			} else {
+				joined = append(joined, what)
+			}
+		}
+	}
+	return joined, skipped, nil
+}
+
+// endLinked ends the uses and returns the loans an accessory joined through its main item (it left that item).
+func (s *Store) endLinked(q queryer, now, accID int64, actor string) error {
+	us, err := queryUses(q, `WHERE u.entry_id = ? AND u.ended IS NULL AND u.with_use IS NOT NULL`, accID)
+	if err != nil {
+		return err
+	}
+	for _, u := range us {
+		if err := endUse(q, now, u, actor); err != nil {
+			return err
+		}
+	}
+	rows, err := q.Query(`SELECT `+loanCols+` FROM loans WHERE entry_id = ? AND returned IS NULL AND with_loan IS NOT NULL`, accID)
+	if err != nil {
+		return err
+	}
+	var ls []Loan
+	for rows.Next() {
+		l, err := scanLoan(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		ls = append(ls, l)
+	}
+	rows.Close()
+	for i := range ls {
+		if err := returnLoanTx(q, now, &ls[i], actor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attachTx links and places the accessory (inside a transaction).
+func (s *Store) attachTx(tx queryer, accID, mainID int64, actor string) (Entry, error) {
 	acc, err := getEntry(tx, accID)
 	if err != nil {
 		return acc, err
@@ -166,14 +311,13 @@ func (s *Store) Attach(accID, mainID int64, actor string) (Entry, error) {
 	if err := refreshFTS(tx, accID); err != nil {
 		return acc, err
 	}
-	if acc, err = getEntry(tx, accID); err != nil {
-		return acc, err
-	}
-	return acc, tx.Commit()
+	return getEntry(tx, accID)
 }
 
-// TakeOut takes an accessory away from its main item. keepLink: it still belongs to it (shown there as elsewhere),
-// otherwise the link is gone and it is standalone. to: where it goes now (nil = it stays where it is).
+// TakeOut takes an accessory away from its main item. keepLink: it still belongs to it (shown there as elsewhere) –
+// then to is required and must be another place than the main item's (taken out but still lying with it would only
+// be a note in the user's head); otherwise the link is gone and it is standalone, staying where it is unless to is
+// given. Leaving the main item ends the use/loan it joined through it.
 func (s *Store) TakeOut(accID int64, to *int64, keepLink bool, actor string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,6 +334,18 @@ func (s *Store) TakeOut(accID int64, to *int64, keepLink bool, actor string) (En
 		return acc, userErr("%q does not belong to another item", acc.Name)
 	}
 	now := s.unix()
+	if keepLink {
+		main, err := getEntry(tx, *acc.GoesWith)
+		if err != nil {
+			return acc, err
+		}
+		if to == nil {
+			return acc, userErr("taking %q out needs a new place for it – or detach it (keep_link=false) if it no longer belongs", acc.Name)
+		}
+		if main.ParentID != nil && *to == *main.ParentID {
+			return acc, userErr("%s is where %q is – put it back instead, or pick another place", describe(tx, *to), main.Name)
+		}
+	}
 	moved, toName := "", ""
 	if to != nil && (acc.ParentID == nil || *acc.ParentID != *to) {
 		if err := checkParent(tx, acc.Kind, to); err != nil {
@@ -206,10 +362,15 @@ func (s *Store) TakeOut(accID int64, to *int64, keepLink bool, actor string) (En
 		}
 	}
 	if keepLink && !acc.Attached && moved == "" {
-		return acc, nil // already taken out, nothing to do
+		return acc, nil // already taken out there, nothing to do
 	}
 	if err := unlinkTx(tx, now, acc, keepLink, moved, toName, actor); err != nil {
 		return acc, err
+	}
+	if keepLink || moved != "" {
+		if err := s.endLinked(tx, now, accID, actor); err != nil {
+			return acc, err
+		}
 	}
 	if acc, err = getEntry(tx, accID); err != nil {
 		return acc, err

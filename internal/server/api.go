@@ -67,12 +67,17 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
+	rep := &store.JoinReport{}
+	n.Report = rep
 	e, err := s.st.Create(n, actor(r))
 	if err != nil {
 		s.writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, e)
+	writeJSON(w, http.StatusCreated, struct {
+		store.Entry
+		store.JoinReport
+	}{e, *rep})
 }
 
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +150,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		To   int64  `json:"to"`
 		Code string `json:"code"`
+		store.JoinOpts
 	}
 	if err := decode(r, &body); err != nil {
 		s.writeErr(w, err)
@@ -155,7 +161,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
-	e, err := s.st.Attach(id, to, actor(r))
+	e, err := s.st.AttachJoin(id, to, body.JoinOpts, actor(r))
 	if err != nil {
 		s.writeErr(w, err)
 		return

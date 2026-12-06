@@ -75,7 +75,15 @@ const T = {
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  newAccessory: ['+ Neues', '+ New'], isAccessory: ['„%s“ gehört selbst zu „%m“ – wähle das Gerät, zu dem es gehört.', '"%s" itself belongs to "%m" – pick that one instead.'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
+  newAccessory: ['+ Neues', '+ New'], yes: ['Ja', 'Yes'], no: ['Nein', 'No'],
+  joinUseQ: ['„%m“ ist in Benutzung%p. „%a“ auch?', '"%m" is in use%p. "%a" too?'],
+  joinLoanQ: ['„%m“ ist verliehen (%h). „%a“ mitverleihen?', '"%m" is lent (%h). Lend "%a" along?'],
+  mainUsedNotAcc: ['Gerät ist in Benutzung%p, dieses Zubehör nicht.', 'The item is in use%p, this accessory is not.'],
+  mainLentNotAcc: ['Gerät ist verliehen (%h), dieses Zubehör nicht.', 'The item is lent (%h), this accessory is not.'],
+  notInUseToo: ['nicht in Benutzung', 'not in use'], notLentToo: ['nicht mitverliehen', 'not lent along'],
+  putElsewhereKeep: ['Woanders hinlegen…', 'Put elsewhere…'], detachHere: ['Lösen – bleibt hier', 'Detach – stays here'],
+  detachElsewhere: ['Lösen und woanders hin…', 'Detach and put elsewhere…'],
+  takeOutQ2: ['Woanders hinlegen: gehört weiterhin dazu, das Gerät zeigt, wo es liegt. Lösen: gehört nicht mehr dazu.', 'Put elsewhere: it still belongs to the item, which shows where it is. Detach: it no longer belongs to it.'], isAccessory: ['„%s“ gehört selbst zu „%m“ – wähle das Gerät, zu dem es gehört.', '"%s" itself belongs to "%m" – pick that one instead.'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
   noMain: ['zu nichts', 'nothing'], whereMain: ['Dort, wo es dazugehört', 'Where the item it belongs to is'],
   accessories: ['Zubehör', 'Accessories'], addAccessory: ['+ Vorhandenes', '+ Existing'], belongsTo: ['Gehört zu', 'Belongs to'], belongsToBtn: ['Gehört zu…', 'Belongs to…'],
   attachedNow: ['dabei', 'with it'], takenOut: ['herausgenommen', 'taken out'], elsewhere: ['woanders', 'elsewhere'], takeOut: ['Herausnehmen', 'Take out'],
@@ -251,8 +259,12 @@ function pickItem(title, exclude, onPick) {
         closeDialog();
         resolve(y);
       } catch (e) {
-        err.textContent = e.message || String(e);
-        err.hidden = false;
+        if (err.isConnected) { err.textContent = e.message || String(e); err.hidden = false; } else {
+          // a question replaced the picker: close it, and say why unless the user cancelled
+          closeDialog();
+          if ((e.message || '') !== t('cancel')) fail(e);
+          resolve(null);
+        }
       } finally { busy = false; }
     };
     let seq = 0, timer = 0;
@@ -273,27 +285,71 @@ function pickItem(title, exclude, onPick) {
   });
 }
 
-async function attachTo(accId, mainId) {
-  try { await api('POST', `/api/entries/${accId}/attach`, { to: mainId }); toast(t('saved')); route(); } catch (err) { fail(err); }
+// what a main item is busy with: { name, use: text or null, loan: holder text or null } – from a list entry
+// (in_use, in_use_note, lent, lent_to) or a full entry (in_use, in_use_note, loans)
+function busyOf(x) {
+  const note = (x.in_use_note || '').replace('With me / on the go', t('withMeProject'));
+  const holder = x.loans ? (x.loans[0] || {}).holder : x.lent ? x.lent_to : null;
+  return { name: x.name + (x.label ? ' · ' + x.label : ''), use: x.in_use ? note : null, loan: holder ? holderText(holder) : null };
+}
+const projPart = (txt) => (txt ? ' (' + txt + ')' : '');
+
+// a yes/no question in the dialog (yes is preselected); null when the dialog was closed
+function askYesNo(title, question) {
+  return new Promise((resolve) => {
+    let done = false;
+    const answer = (v) => { if (!done) { done = true; resolve(v); } };
+    const yes = h('button', { class: 'primary small', text: t('yes'), onclick: () => answer(true) });
+    openDialog(title, h('div', { class: 'form' }, h('p', { text: question }),
+      h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'small', text: t('no'), onclick: () => answer(false) }), yes)));
+    onDialogClosed(() => answer(null));
+    setTimeout(() => yes.focus(), 30);
+  });
 }
 
-// take an accessory out: keep the link (default) or not, leave it where it is or put it elsewhere
+// attaching to a busy main item: ask whether the accessory joins its use / loan. {} when not busy, null = cancelled.
+async function joinQuestions(main, accName) {
+  const b = busyOf(main);
+  const out = {};
+  if (b.use !== null) {
+    const v = await askYesNo(accName, t('joinUseQ').replace('%m', b.name).replace('%p', b.use ? ' ' + t('forProject') + ' ' + b.use : '').replace('%a', accName));
+    if (v === null) return null;
+    out.join_use = v;
+  }
+  if (b.loan) {
+    const v = await askYesNo(accName, t('joinLoanQ').replace('%m', b.name).replace('%h', b.loan).replace('%a', accName));
+    if (v === null) return null;
+    out.join_loan = v;
+  }
+  return out;
+}
+
+function joinedToast(r) {
+  if (r && r.skipped && r.skipped.length) toast(t('notAlong') + ': ' + r.skipped.join('; '), true);
+  else toast(t('saved'));
+}
+
+// attach (or put back) acc to main, asking first when main is in use or lent
+async function attachTo(acc, main) {
+  const j = await joinQuestions(main, acc.name);
+  closeDialog();
+  if (j === null) return;
+  try { joinedToast(await api('POST', `/api/entries/${acc.id}/attach`, Object.assign({ to: main.id }, j))); route(); } catch (err) { fail(err); }
+}
+
+// take an accessory out: put it elsewhere (still belongs – a new place is required) or detach it
 function takeOutDialog(acc) {
-  const keep = h('input', { type: 'checkbox', checked: true });
-  const send = async (to) => {
-    try { await api('POST', `/api/entries/${acc.id}/take-out`, { to: to || 0, keep_link: keep.checked }); closeDialog(); toast(t('saved')); route(); } catch (err) { fail(err); }
+  const pickAndSend = async (keep) => {
+    const to = await pickLocation(t('moveTo'), { kindOK: (l) => allowedIn('item', l.kind, l.direct) });
+    if (!to) return;
+    try { await api('POST', `/api/entries/${acc.id}/take-out`, { to: to.id, keep_link: keep }); toast(t('saved')); route(); } catch (err) { fail(err); }
   };
   openDialog(t('takeOut') + ' – ' + acc.name, h('div', { class: 'form' },
-    h('p', { class: 'muted', text: t('takeOutQ') }),
-    h('label', { class: 'check field' }, keep, ' ' + t('keepLink')),
-    h('div', { class: 'row field' }, h('span', { class: 'spacer' }),
-      h('button', { class: 'small', text: t('stayHere'), onclick: () => send(0) }),
-      h('button', { class: 'primary small', text: t('putElsewhere'), onclick: async () => {
-        const k = keep.checked;
-        const to = await pickLocation(t('moveTo'), { kindOK: (l) => allowedIn('item', l.kind, l.direct) });
-        if (!to) return;
-        try { await api('POST', `/api/entries/${acc.id}/take-out`, { to: to.id, keep_link: k }); toast(t('saved')); route(); } catch (err) { fail(err); }
-      } }))));
+    h('p', { class: 'muted', text: t('takeOutQ2') }),
+    h('div', { class: 'morelist field' },
+      h('button', { class: 'block primary', text: t('putElsewhereKeep'), onclick: () => pickAndSend(true) }),
+      h('button', { class: 'block', text: t('detachHere'), onclick: async () => { closeDialog(); await detachAcc(acc); } }),
+      h('button', { class: 'block', text: t('detachElsewhere'), onclick: () => pickAndSend(false) }))));
 }
 
 async function detachAcc(acc) {
@@ -517,8 +573,13 @@ async function entryView(id) {
         ' · ' + (e.attached ? t('attachedNow') : t('takenOut'))),
       h('span', { class: 'row' },
         e.attached ? h('button', { class: 'small ghost', text: t('takeOut'), onclick: () => takeOutDialog(e) })
-          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(e.id, m.id) }),
+          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(e, m) }),
         h('button', { class: 'small ghost', text: t('detach'), onclick: () => detachAcc(e) }))));
+    if (e.attached) {
+      const b = busyOf(m);
+      if (b.use !== null && !(e.uses || []).length) head.append(h('div', { class: 'note', text: t('mainUsedNotAcc').replace('%p', projPart(b.use)) }));
+      if (b.loan && !(e.loans || []).length) head.append(h('div', { class: 'note', text: t('mainLentNotAcc').replace('%h', b.loan) }));
+    }
   }
   for (const l of e.loans || []) {
     const qty = l.quantity !== null && l.quantity !== undefined ? ` · ${l.quantity}${e.unit ? ' ' + e.unit : ''}` : '';
@@ -557,8 +618,13 @@ async function entryView(id) {
   more.push([t('addAlias'), () => aliasDialog(e)]);
   if (e.kind === 'item' && !e.belongs_to && !(e.accessories || []).length) more.push([t('belongsToBtn'), async () => {
     closeDialog();
-    const m = await pickItem(t('pickMain'), [e.id], (x) => api('POST', `/api/entries/${e.id}/attach`, { to: x.id }));
-    if (m) { toast(t('saved')); route(); }
+    let r = null;
+    const m = await pickItem(t('pickMain'), [e.id], async (x) => {
+      const j = await joinQuestions(x, e.name);
+      if (j === null) throw new Error(t('cancel'));
+      r = await api('POST', `/api/entries/${e.id}/attach`, Object.assign({ to: x.id }, j));
+    });
+    if (m) { joinedToast(r); route(); }
   }]);
   if (e.ports && e.ports.length) more.push([t('whatFits'), () => fitsDialog(e)]);
   if (!e.children.length) more.push([t('del'), () => { closeDialog(); delEntry(e); }, 'danger']);
@@ -597,19 +663,26 @@ async function entryView(id) {
     const accHead = h('div', { class: 'panel-head' }, h('h3', { text: t('accessories') }), accs.length ? h('span', { class: 'meta', text: String(accs.length) }) : null,
       h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/new/item?goes=' + e.id, text: t('newAccessory') }),
       h('button', { class: 'small', text: t('addAccessory'), onclick: async () => {
-        const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)],
-          (x) => api('POST', `/api/entries/${x.id}/attach`, { to: e.id }));
-        if (a) { toast(t('saved')); route(); }
+        let r = null;
+        const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)], async (x) => {
+          const j = await joinQuestions(e, x.name);
+          if (j === null) throw new Error(t('cancel'));
+          r = await api('POST', `/api/entries/${x.id}/attach`, Object.assign({ to: e.id }, j));
+        });
+        if (a) { joinedToast(r); route(); }
       } }));
     const accList = h('div', { class: 'list' }, accs.map((a) => {
       const row = entryRow(Object.assign({}, a, { path: a.attached ? [] : a.path }), { showPath: !a.attached, accessory: true });
       const sub = row.querySelector('.sub');
-      const state = a.attached ? t('attachedNow') : t('elsewhere') + ': ' + pathText(a.path);
+      const mb = busyOf(e);
+      let state = a.attached ? t('attachedNow') : t('elsewhere') + ': ' + pathText(a.path);
+      if (a.attached && mb.use !== null && !a.in_use) state += ' · ' + t('notInUseToo');
+      if (a.attached && mb.loan && !a.lent) state += ' · ' + t('notLentToo');
       if (sub) sub.textContent = state + (a.category ? ' · ' + a.category : '');
       else row.querySelector('.main').append(h('span', { class: 'sub', text: state }));
       return h('div', { class: 'accrow' }, row, h('span', { class: 'accbtns' },
         a.attached ? h('button', { class: 'small ghost', text: t('takeOut'), onclick: () => takeOutDialog(a) })
-          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(a.id, e.id) }),
+          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(a, e) }),
         h('button', { class: 'small ghost', text: t('detach'), onclick: () => detachAcc(a) })));
     }));
     if (!accs.length) accList.append(h('div', { class: 'empty-li', text: t('accHint') }));
@@ -862,7 +935,7 @@ async function formView(o) {
   let main = null; // {id, name, label}
   if (!editing && e.kind === 'item' && o.goes) {
     const m = await api('GET', '/api/entries/' + o.goes).catch(() => null);
-    if (m && m.kind === 'item' && !m.belongs_to) main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path) };
+    if (m && m.kind === 'item' && !m.belongs_to) main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path), src: m };
   }
   const isLoc = e.kind === 'site' || e.kind === 'place' || e.kind === 'box';
   const f = {};
@@ -1039,7 +1112,7 @@ async function formView(o) {
         if (x.goes_with) throw new Error(t('isAccessory').replace('%s', x.name).replace('%m', x.goes_with_name));
       });
       if (!m) return;
-      main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path) };
+      main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path), src: m };
       showMain();
     };
     form.append(h('div', { class: 'field' }, h('label', { text: t('belongsOpt') }),
@@ -1121,7 +1194,13 @@ async function formView(o) {
       } else {
         if (e.kind !== 'site' && !parent && !main) { toast(t('noParent'), true); return; }
         const nb = Object.assign({ kind: e.kind, parent_id: main ? null : parent ? parent.id : null }, body);
-        if (main) nb.goes_with = main.id;
+        if (main) {
+          nb.goes_with = main.id;
+          const j = await joinQuestions(main.src, f.name.value.trim() || t('item'));
+          closeDialog();
+          if (j === null) return;
+          Object.assign(nb, j);
+        }
         if (!nb.code) delete nb.code;
         const x = await api('POST', '/api/entries', nb);
         id = x.id;

@@ -840,3 +840,94 @@ func TestAccessories(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessoryJoinsMainUse(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	shelf := mk(t, s, KindPlace, "Shelf", &home.ID, nil)
+	printer := mk(t, s, KindItem, "Label printer", &room.ID, nil)
+	cable := mk(t, s, KindItem, "USB cable", &shelf.ID, nil)
+	tape := mk(t, s, KindItem, "Tape", &shelf.ID, nil)
+	u, err := s.StartUse(printer.ID, UseRequest{Project: "Labels"}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// attaching joins the main item's use (default)
+	r, err := s.AttachJoin(cable.ID, printer.ID, JoinOpts{}, "t")
+	if err != nil || len(r.Joined) != 1 || !r.InUse {
+		t.Fatalf("join: %+v %v", r, err)
+	}
+	// declined: attached, but not in use
+	no := false
+	r, err = s.AttachJoin(tape.ID, printer.ID, JoinOpts{JoinUse: &no}, "t")
+	if err != nil || len(r.Joined) != 0 || r.InUse {
+		t.Fatalf("declined: %+v %v", r, err)
+	}
+	// created as an accessory: joins too, and the report says so
+	rep := &JoinReport{}
+	pw, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "Power adapter", GoesWith: &printer.ID}, Report: rep}, "t")
+	if err != nil || !pw.InUse || len(rep.Joined) != 1 {
+		t.Fatalf("create joined: %+v %+v %v", pw, rep, err)
+	}
+	// taking it out needs another place than the main item's, and ends the joined use
+	if _, err := s.TakeOut(cable.ID, nil, true, "t"); err == nil {
+		t.Fatal("take out without a place accepted")
+	}
+	if _, err := s.TakeOut(cable.ID, &room.ID, true, "t"); err == nil {
+		t.Fatal("take out into the main item's place accepted")
+	}
+	c, err := s.TakeOut(cable.ID, &shelf.ID, true, "t")
+	if err != nil || c.InUse || c.Attached {
+		t.Fatalf("take out: %+v %v", c, err)
+	}
+	// detaching without a place keeps it (and its use) where it is
+	d, err := s.TakeOut(pw.ID, nil, false, "t")
+	if err != nil || d.GoesWith != nil || !d.InUse {
+		t.Fatalf("detach in place: %+v %v", d, err)
+	}
+	// the main item's use ending ends the linked use of a joined accessory, not others
+	s.Attach(cable.ID, printer.ID, "t")
+	if c, _ := s.Get(cable.ID); !c.InUse {
+		t.Fatal("put back did not join the use")
+	}
+	s.EndUse(u.ID, "t")
+	if c, _ := s.Get(cable.ID); c.InUse {
+		t.Fatal("cable still in use after the printer's use ended")
+	}
+	// loans: put back while the main item is lent → lent along, returned with it
+	l, err := s.Lend(printer.ID, LendRequest{Holder: "Max"}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Along) != 2 { // cable + tape (attached, free)
+		t.Fatalf("along = %v skipped = %v", l.Along, l.Skipped)
+	}
+	nb := mk(t, s, KindItem, "Spare tape", &shelf.ID, nil)
+	r, err = s.AttachJoin(nb.ID, printer.ID, JoinOpts{}, "t")
+	if err != nil || len(r.Joined) != 1 {
+		t.Fatalf("join loan: %+v %v", r, err)
+	}
+	s.ReturnLoan(l.ID, "t")
+	if ls, _ := s.EntryLoans(nb.ID); len(ls) != 0 {
+		t.Fatalf("joined loan still open: %+v", ls)
+	}
+}
+
+func TestTakenOutInPlaceMigration(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	printer := mk(t, s, KindItem, "Printer", &room.ID, nil)
+	cable := mk(t, s, KindItem, "Cable", &room.ID, nil)
+	s.Attach(cable.ID, printer.ID, "t")
+	// the old "take out, leave it here" state
+	s.db.Exec(`UPDATE entries SET attached = 0 WHERE id = ?`, cable.ID)
+	s.db.Exec(`DELETE FROM meta WHERE key = 'takeout_v1'`)
+	if err := s.ensureAccessories(); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(cable.ID); !c.Attached {
+		t.Fatal("taken-out accessory lying with its main item was not attached again")
+	}
+}

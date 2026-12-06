@@ -31,7 +31,8 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **Accessories**: an item can belong to another item (a label printer's USB cable). Both stay separate items with
   their own codes and history. Attached, the accessory sits where its main item sits, is listed under it and moves
   with it; taken out (or moved on its own) it lives elsewhere but still shows on the main item with its location; put
-  it back, detach it for good, or attach a different one. Taking along, using or lending the main item includes its
+  it back, detach it for good, or attach a different one. Taking out always names a new place (otherwise detach
+  it). Attaching to an item that is in use or lent asks whether the accessory joins that use / loan (default yes). Taking along, using or lending the main item includes its
   attached accessories (switchable); ending that use or returning that loan ends theirs too. One level only. A new item can be
   added as an accessory right away ("Belongs to" in the form, `goes_with` in MCP `add_entry`) – it lands where its
   main item is.

@@ -59,7 +59,9 @@ or "taken out" (still belongs to it, but lives elsewhere – get_entry of the ma
 "the printer's cable is in box 12" is answerable). attach_accessory links (or puts back), take_out_accessory takes it
 away (keep_link=false: it no longer belongs). Taking a main item along, using or lending it includes its attached
 accessories (with_accessories=false: only the item itself); ending that use / returning that loan ends theirs too.
-One level only. When the user wants just the accessory, take it out first (or move it – that takes it out too).
+Attaching (or adding with goes_with) to a main item that is in use or lent joins that use/loan by default – ask the
+user first and pass join_use / join_loan. One level only. When the user wants just the accessory: take it out to
+another place (it still belongs) or disconnect it – there is no "taken out but nowhere"; moving it also takes it out.
 
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
@@ -126,7 +128,9 @@ var tools = []map[string]any{
 			"in_use":         map[string]any{"type": "boolean", "description": "items: mark it in use right away (installed/running somewhere), like set_in_use"},
 			"in_use_note":    map[string]any{"type": "string", "description": "items, with in_use: details"},
 			"in_use_project": map[string]any{"type": "string", "description": "items, with in_use: project id or name (new names create one; \"me\" = with me / on the go)"},
-			"goes_with":      map[string]any{"type": "string", "description": "items: the item it belongs to (id or code), e.g. the device a new cable belongs to – it is created attached to it, in its place (leave parent out)"}}), "kind")},
+			"goes_with":      map[string]any{"type": "string", "description": "items: the item it belongs to (id or code), e.g. the device a new cable belongs to – it is created attached to it, in its place (leave parent out)"},
+			"join_use": map[string]any{"type": "boolean", "description": "if the main item is in use: the accessory joins that use (default true – ask the user)"},
+			"join_loan": map[string]any{"type": "boolean", "description": "if the main item is lent: the accessory is lent along (default true – ask the user)"}}), "kind")},
 	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). For items, name/category/tags/description/unit/properties/ports belong to the type and change for all its items; label, quantity, code, notes are the item's own; type switches the item to another (or a new) type. properties replaces all properties; code \"\" removes the code.",
 		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}},
 			"type": map[string]any{"type": "string", "description": "items: switch to this type (id or name)"}, "label": str}), "entry")},
@@ -140,10 +144,12 @@ var tools = []map[string]any{
 			"properties": entryFields["properties"], "ports": entryFields["ports"]}, "type")},
 	{"name": "move_entry", "description": "Move an entry (with everything inside it) somewhere else – same nesting rules as add_entry.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": ref}, "entry", "to")},
-	{"name": "attach_accessory", "description": "Make an item an accessory of another item (it belongs to / goes with it – e.g. a label printer's USB cable) and put it where that item is; also puts a taken-out accessory back. Both stay separate items. One level only (a main item is never itself an accessory).",
-		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "the main item: id or code"}}, "entry", "to")},
-	{"name": "take_out_accessory", "description": "Take an accessory away from its main item, e.g. when the user needs just the cable. keep_link=true (default): it still belongs to it (the main item shows where it is); false: it no longer belongs to it. to: where it goes now (a place or box; default: stays where it is). move_entry on an attached accessory also takes it out.",
-		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "optional: place or box (id or code)"}, "keep_link": map[string]any{"type": "boolean"}}, "entry")},
+	{"name": "attach_accessory", "description": "Make an item an accessory of another item (it belongs to / goes with it – e.g. a label printer's USB cable) and put it where that item is; also puts a taken-out accessory back. Both stay separate items. One level only (a main item is never itself an accessory). If the main item is in use or lent (get_entry shows it), ask the user whether the accessory joins that – join_use / join_loan, default yes.",
+		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "the main item: id or code"},
+			"join_use": map[string]any{"type": "boolean", "description": "if the main item is in use: the accessory joins that use (default true – ask the user)"},
+			"join_loan": map[string]any{"type": "boolean", "description": "if the main item is lent: the accessory is lent along (default true – ask the user)"}}, "entry", "to")},
+	{"name": "take_out_accessory", "description": "Take an accessory away from its main item, e.g. when the user needs just the cable. Two choices: keep_link=true (default) = put it somewhere else but it still belongs to it (the main item shows where it is) – to is required and must be another place than the main item's; keep_link=false = disconnect it (standalone; stays where it is unless to is given). A use or loan it joined through the main item ends when it leaves it. move_entry on an attached accessory also takes it out.",
+		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "place or box (id or code) – required with keep_link=true"}, "keep_link": map[string]any{"type": "boolean"}}, "entry")},
 	{"name": "adjust_quantity", "description": "Add to or take from a counted entry's quantity (e.g. -2 when two batteries were used).",
 		"inputSchema": obj(map[string]any{"entry": ref, "delta": integer}, "entry", "delta")},
 	{"name": "add_code", "description": "Link an extra code (e.g. an existing barcode or a number on the box) to an entry, so scanning or searching it finds the entry.",
@@ -306,6 +312,17 @@ func mainOf(f store.Full) any {
 		return nil
 	}
 	return map[string]any{"id": f.Main.ID, "name": f.Main.Name, "code": f.Main.Code, "location": pathText(f.Main.Path), "attached": f.Attached}
+}
+
+func joinText(joined, skipped []string) string {
+	t := ""
+	if len(joined) > 0 {
+		t += "; joined the main item's use/loan: " + strings.Join(joined, ", ")
+	}
+	if len(skipped) > 0 {
+		t += "; could not join: " + strings.Join(skipped, "; ")
+	}
+	return t
 }
 
 func alongText(along, skipped []string) string {
@@ -690,12 +707,25 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		e.Props, _ = a.props()
 		e.Ports, _ = a.ports()
 		e.Direct, _ = a["direct"].(bool)
+		if v, ok := a["join_use"].(bool); ok {
+			e.JoinUse = &v
+		}
+		if v, ok := a["join_loan"].(bool); ok {
+			e.JoinLoan = &v
+		}
+		rep := &store.JoinReport{}
+		e.Report = rep
 		created, err := s.st.Create(e, who)
 		if err != nil {
 			return nil, err
 		}
 		p, _ := s.st.Path(created.ID)
-		return jsonResult(map[string]any{"added": created.ID, "name": created.Name, "code": created.Code, "location": pathText(p), "in_use": created.InUse}), nil
+		out := map[string]any{"added": created.ID, "name": created.Name, "code": created.Code, "location": pathText(p), "in_use": created.InUse}
+		if created.GoesWith != nil {
+			out["belongs_to"] = *created.GoesWith
+			out["joined"], out["not_joined"] = rep.Joined, rep.Skipped
+		}
+		return jsonResult(out), nil
 	case "update_entry":
 		id, err := s.resolve(a, "entry")
 		if err != nil {
@@ -762,13 +792,20 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		if err != nil {
 			return nil, err
 		}
-		e, err := s.st.Attach(id, to, who)
+		var j store.JoinOpts
+		if v, ok := a["join_use"].(bool); ok {
+			j.JoinUse = &v
+		}
+		if v, ok := a["join_loan"].(bool); ok {
+			j.JoinLoan = &v
+		}
+		res, err := s.st.AttachJoin(id, to, j, who)
 		if err != nil {
 			return nil, err
 		}
 		m, _ := s.st.Get(to)
 		p, _ := s.st.Path(id)
-		return textResult(fmt.Sprintf("%q now belongs to %q and is with it in %s", e.Name, m.Name, pathText(p)), false), nil
+		return textResult(fmt.Sprintf("%q now belongs to %q and is with it in %s%s", res.Name, m.Name, pathText(p), joinText(res.Joined, res.Skipped)), false), nil
 	case "take_out_accessory":
 		id, err := s.resolve(a, "entry")
 		if err != nil {

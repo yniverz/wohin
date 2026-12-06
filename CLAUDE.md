@@ -35,7 +35,8 @@ endpoint with its own OAuth authorization server.
   entry columns `in_use*` are a cache (`syncUseCache`); built-in project = `builtin=1` ("with me"), lending to "me"
   becomes a use of it. Accessories (`accessories.go`): `entries.goes_with` (main item) + `attached`; attached ones
   share the main item's parent and move along (`Move`), a lone move takes them out; uses/loans started together carry
-  `with_use`/`with_loan` and end with the main one; one level only; FTS of an accessory includes its main item's name. Types (`types.go`): items reference `types` (`type_id`, own `label`); shared fields + ports (`type_ports`) live on the
+  `with_use`/`with_loan` and end with the main one; attaching to a busy main item joins its use/loan (`JoinOpts`, default yes),
+  leaving it (take-out, lone move) ends that; take-out with the link kept needs another place than the main item's; one level only; FTS of an accessory includes its main item's name. Types (`types.go`): items reference `types` (`type_id`, own `label`); shared fields + ports (`type_ports`) live on the
   type and are overlaid on read (`overlayType`); entries keep a mirror of name/category/unit for lists (`syncTypeItems`).
 - `internal/label`: label PNG (1-bit, 360 dpi pHYs, QR via `rsc.io/qr`, Go fonts) and `.lbx` (STORE zip of label.xml,
   prop.xml, 32-bit BMPs; 24 mm tape, PT-P700 band of 18 mm).

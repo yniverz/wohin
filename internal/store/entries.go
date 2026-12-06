@@ -423,6 +423,14 @@ type NewEntry struct {
 	AutoCode     *bool  `json:"auto_code"`
 	UseProjectID *int64 `json:"in_use_project_id"` // with in_use: the project (id) …
 	UseProject   string `json:"in_use_project"`    // … or its name (new names create one; "me" = the built-in one)
+	JoinOpts            // with goes_with: join the main item's use / loan (default yes)
+	Report       *JoinReport `json:"-"` // optional: filled with what the new accessory joined
+}
+
+// JoinReport says what a new accessory joined of its main item's use/loan.
+type JoinReport struct {
+	Joined  []string `json:"joined,omitempty"`
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // Create adds an entry.
@@ -560,6 +568,20 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 			return e, err
 		}
 		e.UseNote, e.UseSince = u.Note, u.Since
+	}
+	if e.GoesWith != nil {
+		joined, skipped, err := s.joinMain(tx, e.ID, main.ID, n.JoinOpts, actor)
+		if err != nil {
+			return e, err
+		}
+		if n.Report != nil {
+			n.Report.Joined, n.Report.Skipped = joined, skipped
+		}
+		if len(joined) > 0 {
+			if e, err = getEntry(tx, e.ID); err != nil {
+				return e, err
+			}
+		}
 	}
 	return e, tx.Commit()
 }
@@ -916,6 +938,9 @@ func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 	// an attached accessory moved on its own is taken out (it still belongs to its main item) …
 	if e.GoesWith != nil && e.Attached {
 		if err := unlinkTx(tx, e.Updated, e, true, "", "", actor); err != nil {
+			return e, err
+		}
+		if err := s.endLinked(tx, e.Updated, id, actor); err != nil { // it left the main item: its joined use/loan ends
 			return e, err
 		}
 		e.Attached = false
