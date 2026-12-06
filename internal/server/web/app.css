@@ -178,3 +178,8 @@ dialog[open] .dialog-body { max-height: calc(min(94vh, 94dvh) - 58px); }
 button.is-busy:disabled { opacity: 1; }
 a.btn.is-off, label.filepick.is-off { opacity: .4; pointer-events: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* a new item in its place: scrolled into view and flashed once */
+.list .li.flash { animation: flash 2.4s ease-out; }
+@keyframes flash { 0%, 30% { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); } 100% { background: transparent; box-shadow: none; } }
+.toast a { color: inherit; font-weight: 600; }

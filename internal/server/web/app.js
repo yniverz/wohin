@@ -76,7 +76,7 @@ const T = {
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  newAccessory: ['+ Neues', '+ New'], moveSome: ['Teil woandershin…', 'Move some…'], moveSomeT: ['Woandershin', 'Move some'],
+  newAccessory: ['+ Neues', '+ New'], createdX: ['„%s“ angelegt', '"%s" added'], open: ['Öffnen', 'Open'], moveSome: ['Teil woandershin…', 'Move some…'], moveSomeT: ['Woandershin', 'Move some'],
   pickPlace: ['Ort wählen…', 'Choose place…'], inUseRightAway: ['Gleich in Benutzung', 'In use right away'],
   movedSome: ['%n → %p', '%n → %p'], mergedInto: ['zum Bestand dort dazu', 'added to the stock there'], newThere: ['neu dort angelegt', 'new entry there'],
   emptyDelQ: ['„%s“ ist jetzt leer (0). Den leeren Eintrag löschen?', '"%s" is empty now (0). Delete the empty entry?'],
@@ -128,10 +128,24 @@ function h(tag, attrs, ...kids) {
 const $ = (id) => document.getElementById(id);
 const view = () => $('view');
 
-function toast(msg, bad) {
-  const el = h('div', { class: 'toast' + (bad ? ' err' : '') , text: msg });
+function toast(msg, bad, link) {
+  const el = h('div', { class: 'toast' + (bad ? ' err' : ''), text: msg });
+  if (link) el.append(' ', h('a', { href: link.href, text: link.text, onclick: () => el.remove() }));
   $('toasts').append(el);
-  setTimeout(() => el.remove(), bad ? 6000 : 2500);
+  setTimeout(() => el.remove(), bad ? 6000 : link ? 5000 : 2500);
+}
+
+// highlight: an entry to scroll into view and flash once on the next page (a new item in its place)
+let highlightId = 0;
+function showHighlight() {
+  if (!highlightId) return;
+  const id = highlightId;
+  highlightId = 0;
+  const row = document.querySelector(`#view a.li[href="#/e/${id}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.classList.add('flash');
+  setTimeout(() => row.classList.remove('flash'), 2400);
 }
 
 // ---------- busy buttons: a button whose click sends a request shows a spinner, and the other buttons of its dialog /
@@ -529,6 +543,7 @@ function render(...kids) {
   view().replaceChildren(col(...kids));
   view().scrollTop = 0;
   window.scrollTo(0, 0); // phones scroll the page itself
+  if (highlightId) requestAnimationFrame(showHighlight);
 }
 
 // ---------- home
@@ -1363,10 +1378,20 @@ async function formView(o) {
         if (pending.length) await uploadPhotos(id, pending, null);
       }
       vocab = null; standardsCache = null;
-      toast(t('saved'));
+      if (editing || !isItem || again) toast(t('saved'));
       // the next one starts in the same place, "Gehört zu" empty again (+ Neues on a main item still prefills it)
       if (again) { location.replace(`#/new/${e.kind}?parent=${placeOfNew || (parent ? parent.id : '')}&t=${Date.now()}`); return; }
       if (isItem && !editing && selType === null && o.backToType) { leaveTo('#/t/' + o.backToType); return; }
+      if (isItem && !editing) {
+        // a new item: back to where it is listed – its place, or for an accessory its main item – with it highlighted
+        const where = main ? main.id : placeOfNew;
+        if (where) {
+          highlightId = id;
+          toast(t('createdX').replace('%s', f.name.value.trim()), false, { href: '#/e/' + id, text: t('open') });
+          leaveTo('#/e/' + where);
+          return;
+        }
+      }
       leaveTo('#/e/' + id);
     } catch (err) { fail(err); }
   };
