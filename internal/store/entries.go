@@ -77,6 +77,7 @@ type Summary struct {
 	MainName string     `json:"goes_with_name,omitempty"` // … and its name
 	Attached bool       `json:"attached,omitempty"`       // … and it is with it right now
 	Accs     int        `json:"accessories,omitempty"`    // a main item: how many accessories belong to it
+	Depth    int        `json:"depth,omitempty"`          // in an accessory tree: 1 = belongs directly to the item
 }
 
 // Alias is an extra code (e.g. an existing barcode) that points to an entry.
@@ -115,8 +116,9 @@ type Full struct {
 	Loans    []Loan     `json:"loans"` // open loans
 	Aliases  []Alias    `json:"aliases"`
 	History  []Event    `json:"history"`
-	Accs     []Summary  `json:"accessories"`          // items: what belongs to it (attached ones first, others with their path)
-	Main     *Summary   `json:"belongs_to,omitempty"` // accessories: the item it belongs to (with its path)
+	Accs     []Summary  `json:"accessories"`             // items: what belongs to it (attached ones first, others with their path)
+	Main     *Summary   `json:"belongs_to,omitempty"`    // accessories: the item it belongs to (with its path)
+	Chain    []PathPart `json:"belongs_chain,omitempty"` // accessories: every item above it, direct main item first
 }
 
 const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label, goes_with, attached`
@@ -396,10 +398,13 @@ func refreshFTS(q queryer, id int64) error {
 			props = append(props, p.Standard+" "+p.Side+" "+p.Label)
 		}
 	}
-	if e.GoesWith != nil { // an accessory is found by its main item's name too
-		var mn string
-		if q.QueryRow(`SELECT name || ' ' || label FROM entries WHERE id = ?`, *e.GoesWith).Scan(&mn) == nil {
-			props = append(props, mn)
+	if e.GoesWith != nil { // an accessory is found by its main items' names too (all the way up)
+		chain, _ := mainChain(q, id)
+		for _, c := range chain {
+			var mn string
+			if q.QueryRow(`SELECT name || ' ' || label FROM entries WHERE id = ?`, c).Scan(&mn) == nil {
+				props = append(props, mn)
+			}
 		}
 	}
 	if _, err := q.Exec(`DELETE FROM entries_fts WHERE rowid = ?`, id); err != nil {
@@ -463,8 +468,8 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		if main.Kind != KindItem {
 			return e, userErr("%q is not an item – only items have accessories", main.Name)
 		}
-		if main.GoesWith != nil {
-			return e, userErr("%q itself belongs to %q – add it to that one instead", main.Name, describe(tx, *main.GoesWith))
+		if err := checkAccessoryPlace(tx, 0, main.ID, e.Name, main.Name); err != nil {
+			return e, err
 		}
 		if e.ParentID != nil && main.ParentID != nil && *e.ParentID != *main.ParentID {
 			return e, userErr("an accessory goes where its main item is (%s) – leave the place out", describe(tx, *main.ParentID))
@@ -822,7 +827,7 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	if err := refreshFTS(tx, id); err != nil {
 		return e, err
 	}
-	if accs, err := accessoryIDs(tx, id, false); err != nil {
+	if accs, err := descendantIDs(tx, id); err != nil {
 		return e, err
 	} else {
 		for _, a := range accs { // they are found by this item's name
@@ -1201,6 +1206,15 @@ func (s *Store) GetFull(id int64) (Full, error) {
 	if e.GoesWith != nil {
 		if f.Main, err = s.summaryOf(*e.GoesWith); err != nil {
 			return f, err
+		}
+		chain, err := mainChain(s.db, id)
+		if err != nil {
+			return f, err
+		}
+		for _, c := range chain {
+			if m, err := getEntry(s.db, c); err == nil {
+				f.Chain = append(f.Chain, PathPart{ID: m.ID, Name: m.Name, Kind: m.Kind, Code: m.Code})
+			}
 		}
 	}
 	return f, nil

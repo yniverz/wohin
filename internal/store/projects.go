@@ -406,7 +406,7 @@ func (s *Store) startUse(tx queryer, entryID int64, r UseRequest, actor string) 
 	if err := syncUseCache(tx, entryID); err != nil {
 		return u, err
 	}
-	if r.withUse == 0 && wantAccessories(r.WithAccessories) {
+	if wantAccessories(r.WithAccessories) {
 		if err := s.useAccessories(tx, &u, r, actor); err != nil {
 			return u, err
 		}

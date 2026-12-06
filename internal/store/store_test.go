@@ -688,12 +688,9 @@ func TestAccessories(t *testing.T) {
 	if _, err := s.Attach(tape.ID, printer.ID, "t"); err != nil {
 		t.Fatal(err)
 	}
-	// rules: one level, items only, not itself
-	if _, err := s.Attach(cable2.ID, cable.ID, "t"); err == nil {
-		t.Fatal("accessory of an accessory accepted")
-	}
-	if _, err := s.Attach(printer.ID, cable2.ID, "t"); err == nil {
-		t.Fatal("main item with accessories became an accessory")
+	// rules: no loops, items only, not itself
+	if _, err := s.Attach(printer.ID, cable.ID, "t"); err == nil {
+		t.Fatal("loop accepted (printer would belong to its own cable)")
 	}
 	if _, err := s.Attach(box.ID, printer.ID, "t"); err == nil {
 		t.Fatal("box attached")
@@ -812,8 +809,10 @@ func TestAccessories(t *testing.T) {
 	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "x", GoesWith: &printer.ID, ParentID: &box.ID}}, "t"); err == nil {
 		t.Fatal("accessory created in another place than its main item")
 	}
-	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "y", GoesWith: &pw.ID}}, "t"); err == nil {
-		t.Fatal("accessory of an accessory created")
+	if y, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "y", GoesWith: &pw.ID}}, "t"); err != nil || y.ParentID == nil || *y.ParentID != room.ID {
+		t.Fatalf("accessory of an accessory: %+v %v", y, err)
+	} else {
+		s.Delete(y.ID, "t")
 	}
 	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindBox, Name: "z", GoesWith: &printer.ID}}, "t"); err == nil {
 		t.Fatal("box created as accessory")
@@ -930,4 +929,96 @@ func TestTakenOutInPlaceMigration(t *testing.T) {
 	if c, _ := s.Get(cable.ID); !c.Attached {
 		t.Fatal("taken-out accessory lying with its main item was not attached again")
 	}
+}
+
+func TestNestedAccessories(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	office := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	shelf := mk(t, s, KindPlace, "Shelf", &home.ID, nil)
+	cellar := mk(t, s, KindPlace, "Cellar", &home.ID, nil)
+	printer := mk(t, s, KindItem, "Label printer", &office.ID, nil)
+	psu := mk(t, s, KindItem, "Power supply", &shelf.ID, nil)
+	iec := mk(t, s, KindItem, "IEC cable", &cellar.ID, nil)
+	// cable → power supply first, then power supply → printer: the cable comes along
+	if _, err := s.Attach(iec.ID, psu.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Attach(psu.ID, printer.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	where := func(id int64) int64 { e, _ := s.Get(id); return *e.ParentID }
+	if where(psu.ID) != office.ID || where(iec.ID) != office.ID {
+		t.Fatal("attached subtree not with the top item")
+	}
+	// no loops
+	if _, err := s.Attach(printer.ID, iec.ID, "t"); err == nil {
+		t.Fatal("loop accepted")
+	}
+	// tree shown under the printer with depths, chain on the cable
+	f, _ := s.GetFull(printer.ID)
+	if len(f.Accs) != 2 || f.Accs[0].ID != psu.ID || f.Accs[0].Depth != 1 || f.Accs[1].ID != iec.ID || f.Accs[1].Depth != 2 {
+		t.Fatalf("tree = %+v", f.Accs)
+	}
+	c, _ := s.GetFull(iec.ID)
+	if len(c.Chain) != 2 || c.Chain[0].ID != psu.ID || c.Chain[1].ID != printer.ID {
+		t.Fatalf("chain = %+v", c.Chain)
+	}
+	// search by the top item's name finds the nested cable
+	hits, _ := s.Search("label printer", "", 20)
+	found := false
+	for _, h := range hits {
+		found = found || h.ID == iec.ID
+	}
+	if !found {
+		t.Fatal("nested accessory not found by the top item's name")
+	}
+	// the printer moves → everything attached follows
+	if _, err := s.Move(printer.ID, cellar.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if where(psu.ID) != cellar.ID || where(iec.ID) != cellar.ID {
+		t.Fatal("subtree did not move along")
+	}
+	// taking along: recursive, and ending ends all the way down
+	u, err := s.StartUse(printer.ID, UseRequest{Project: "me"}, "t")
+	if err != nil || len(u.Along) != 2 {
+		t.Fatalf("along = %v %v", u.Along, err)
+	}
+	s.EndUse(u.ID, "t")
+	if e, _ := s.Get(iec.ID); e.InUse {
+		t.Fatal("nested use not ended")
+	}
+	// lending: recursive, returned all the way down
+	l, err := s.Lend(printer.ID, LendRequest{Holder: "Max"}, "t")
+	if err != nil || len(l.Along) != 2 {
+		t.Fatalf("lend along = %v %v", l.Along, err)
+	}
+	s.ReturnLoan(l.ID, "t")
+	if ls, _ := s.EntryLoans(iec.ID); len(ls) != 0 {
+		t.Fatal("nested loan not returned")
+	}
+	// taking out the power supply takes its attached cable with it; the cable stays attached to it
+	if _, err := s.TakeOut(psu.ID, &shelf.ID, true, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if where(psu.ID) != shelf.ID || where(iec.ID) != shelf.ID {
+		t.Fatal("taken-out middle item left its cable behind")
+	}
+	if e, _ := s.Get(iec.ID); !e.Attached || *e.GoesWith != psu.ID {
+		t.Fatal("cable no longer attached to the power supply")
+	}
+	// depth limit
+	parent := iec.ID
+	for i := 0; i < maxAccessoryDepth; i++ {
+		x, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "deep", GoesWith: &parent}}, "t")
+		if err != nil {
+			if i < maxAccessoryDepth-3 {
+				t.Fatalf("level %d refused too early: %v", i, err)
+			}
+			return
+		}
+		parent = x.ID
+	}
+	t.Fatal("no depth limit")
 }

@@ -84,7 +84,7 @@ const T = {
   notInUseToo: ['nicht in Benutzung', 'not in use'], notLentToo: ['nicht mitverliehen', 'not lent along'],
   putElsewhereKeep: ['Woanders hinlegen…', 'Put elsewhere…'], detachHere: ['Lösen – bleibt hier', 'Detach – stays here'],
   detachElsewhere: ['Lösen und woanders hin…', 'Detach and put elsewhere…'],
-  takeOutQ2: ['Woanders hinlegen: gehört weiterhin dazu, das Gerät zeigt, wo es liegt. Lösen: gehört nicht mehr dazu.', 'Put elsewhere: it still belongs to the item, which shows where it is. Detach: it no longer belongs to it.'], isAccessory: ['„%s“ gehört selbst zu „%m“ – wähle das Gerät, zu dem es gehört.', '"%s" itself belongs to "%m" – pick that one instead.'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
+  takeOutQ2: ['Woanders hinlegen: gehört weiterhin dazu, das Gerät zeigt, wo es liegt. Lösen: gehört nicht mehr dazu.', 'Put elsewhere: it still belongs to the item, which shows where it is. Detach: it no longer belongs to it.'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
   noMain: ['zu nichts', 'nothing'], whereMain: ['Dort, wo es dazugehört', 'Where the item it belongs to is'],
   accessories: ['Zubehör', 'Accessories'], addAccessory: ['+ Vorhandenes', '+ Existing'], belongsTo: ['Gehört zu', 'Belongs to'], belongsToBtn: ['Gehört zu…', 'Belongs to…'],
   attachedNow: ['dabei', 'with it'], takenOut: ['herausgenommen', 'taken out'], elsewhere: ['woanders', 'elsewhere'], takeOut: ['Herausnehmen', 'Take out'],
@@ -215,13 +215,16 @@ function entryRow(x, opts) {
 function childRows(children) {
   const ids = new Set(children.map((x) => x.id));
   const under = {};
-  for (const x of children) if (x.goes_with && x.attached && ids.has(x.goes_with)) (under[x.goes_with] = under[x.goes_with] || []).push(x);
+  const nested = (x) => x.goes_with && x.attached && ids.has(x.goes_with);
+  for (const x of children) if (nested(x)) (under[x.goes_with] = under[x.goes_with] || []).push(x);
   const out = [];
-  for (const x of children) {
-    if (x.goes_with && x.attached && ids.has(x.goes_with)) continue;
-    out.push(entryRow(x));
-    for (const a of under[x.id] || []) out.push(entryRow(a, { accessory: true }));
-  }
+  const add = (x, depth) => {
+    const row = entryRow(x, depth ? { accessory: true } : undefined);
+    if (depth > 1) row.style.paddingLeft = (18 + 22 * depth) + 'px';
+    out.push(row);
+    if (depth < 8) for (const a of under[x.id] || []) add(a, depth + 1);
+  };
+  for (const x of children) if (!nested(x)) add(x, 0);
   return out;
 }
 
@@ -600,6 +603,7 @@ async function entryView(id) {
     const m = e.belongs_to;
     head.append(h('div', { class: 'note statusline' },
       h('span', {}, t('belongsTo') + ' ', h('a', { href: '#/e/' + m.id, text: m.name + (m.label ? ' · ' + m.label : '') }),
+        ...(e.belongs_chain || []).slice(1).flatMap((c) => [' → ', h('a', { href: '#/e/' + c.id, text: c.name })]),
         ' · ' + (e.attached ? t('attachedNow') : t('takenOut'))),
       h('span', { class: 'row' },
         e.attached ? h('button', { class: 'small ghost', text: t('takeOut'), onclick: () => takeOutDialog(e) })
@@ -646,10 +650,10 @@ async function entryView(id) {
   if (e.type_id) more.push([t('typeT'), () => { closeDialog(); location.hash = '#/t/' + e.type_id; }]);
   if (e.kind !== 'site') more.push([t('label'), () => labelDialog(e)]);
   more.push([t('addAlias'), () => aliasDialog(e)]);
-  if (e.kind === 'item' && !e.belongs_to && !(e.accessories || []).length) more.push([t('belongsToBtn'), async () => {
+  if (e.kind === 'item' && !e.belongs_to) more.push([t('belongsToBtn'), async () => {
     closeDialog();
     let r = null;
-    const m = await pickItem(t('pickMain'), [e.id], async (x) => {
+    const m = await pickItem(t('pickMain'), [e.id, ...(e.accessories || []).map((a) => a.id)], async (x) => {
       const j = await joinQuestions(x, e.name);
       if (j === null) throw new Error(t('cancel'));
       r = await api('POST', `/api/entries/${e.id}/attach`, Object.assign({ to: x.id }, j));
@@ -688,13 +692,15 @@ async function entryView(id) {
 
   const kids = [h('section', { class: 'panel' }, head), photoPanel];
   if (e.kind !== 'item') kids.push(panel(contHead, list)); // nothing goes into an item
-  if (e.kind === 'item' && !e.belongs_to) {
+  if (e.kind === 'item') {
     const accs = e.accessories || [];
+    const byId = Object.fromEntries(accs.map((a) => [a.id, a]));
+    const mainOf = (a) => (a.goes_with === e.id ? e : byId[a.goes_with] || { id: a.goes_with, name: a.goes_with_name });
     const accHead = h('div', { class: 'panel-head' }, h('h3', { text: t('accessories') }), accs.length ? h('span', { class: 'meta', text: String(accs.length) }) : null,
       h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/new/item?goes=' + e.id, text: t('newAccessory') }),
       h('button', { class: 'small', text: t('addAccessory'), onclick: async () => {
         let r = null;
-        const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)], async (x) => {
+        const a = await pickItem(t('pickAccessory'), [e.id, ...(e.belongs_chain || []).map((c) => c.id), ...accs.filter((x) => x.attached && x.goes_with === e.id).map((x) => x.id)], async (x) => {
           const j = await joinQuestions(e, x.name);
           if (j === null) throw new Error(t('cancel'));
           r = await api('POST', `/api/entries/${x.id}/attach`, Object.assign({ to: e.id }, j));
@@ -703,16 +709,18 @@ async function entryView(id) {
       } }));
     const accList = h('div', { class: 'list' }, accs.map((a) => {
       const row = entryRow(Object.assign({}, a, { path: a.attached ? [] : a.path }), { showPath: !a.attached, accessory: true });
+      row.style.paddingLeft = (18 + 22 * ((a.depth || 1) - 1)) + 'px';
       const sub = row.querySelector('.sub');
-      const mb = busyOf(e);
-      let state = a.attached ? t('attachedNow') : t('elsewhere') + ': ' + pathText(a.path);
+      const mm = mainOf(a);
+      const mb = busyOf(mm);
+      let state = (a.depth > 1 ? '→ ' + a.goes_with_name + ' · ' : '') + (a.attached ? t('attachedNow') : t('elsewhere') + ': ' + pathText(a.path));
       if (a.attached && mb.use !== null && !a.in_use) state += ' · ' + t('notInUseToo');
       if (a.attached && mb.loan && !a.lent) state += ' · ' + t('notLentToo');
       if (sub) sub.textContent = state + (a.category ? ' · ' + a.category : '');
       else row.querySelector('.main').append(h('span', { class: 'sub', text: state }));
       return h('div', { class: 'accrow' }, row, h('span', { class: 'accbtns' },
         a.attached ? h('button', { class: 'small ghost', text: t('takeOut'), onclick: () => takeOutDialog(a) })
-          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(a, e) }),
+          : h('button', { class: 'small ghost', text: t('putBack'), onclick: () => attachTo(a, mm) }),
         h('button', { class: 'small ghost', text: t('detach'), onclick: () => detachAcc(a) })));
     }));
     if (!accs.length) accList.append(h('div', { class: 'empty-li', text: t('accHint') }));
@@ -1190,9 +1198,7 @@ async function formView(o) {
     const mainWhere = h('p', { class: 'meta' });
     clear.addEventListener('click', () => { main = null; showMain(); });
     const pickMain = async () => {
-      const m = await pickItem(t('pickMain'), [], async (x) => {
-        if (x.goes_with) throw new Error(t('isAccessory').replace('%s', x.name).replace('%m', x.goes_with_name));
-      });
+      const m = await pickItem(t('pickMain'), []);
       if (!m) return;
       main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path), src: m };
       showMain();

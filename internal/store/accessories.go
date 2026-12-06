@@ -14,9 +14,11 @@ import (
 //     else of its own. Putting it back = attaching it again.
 //   - detached: the link is gone; it is an ordinary standalone item.
 //
-// One level only: a main item is never itself an accessory, and an accessory has no accessories of its own. Taking a
-// main item along, using it for a project or lending it takes its attached accessories along too (unless asked not
-// to); ending that use or returning that loan ends theirs as well.
+// Accessories can have accessories (printer ← power supply ← IEC cable), up to maxAccessoryDepth levels, never in a
+// loop. "Attached" always means "with its direct main item": an attached accessory sits where that item sits, so a
+// whole attached subtree sits with the top item and moves along with it; taking out a middle item takes its attached
+// subtree with it. Taking a main item along, using it for a project or lending it takes its attached subtree along
+// too (unless asked not to); ending that use or returning that loan ends theirs, all the way down.
 
 // ensureAccessories adds the columns; it runs right after ensureLoans, before anything reads entries (uses.with_use is
 // added by ensureProjects, which creates that table).
@@ -75,6 +77,93 @@ func addColumns(q queryer, table string, ddl map[string]string) error {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// maxAccessoryDepth is the most levels a tree of accessories may have, the top item included.
+const maxAccessoryDepth = 5
+
+// mainChain lists the items an entry belongs to, its direct main item first, the top item last.
+func mainChain(q queryer, id int64) ([]int64, error) {
+	var out []int64
+	cur := id
+	for i := 0; i <= 50; i++ {
+		var g sql.NullInt64
+		if err := q.QueryRow(`SELECT goes_with FROM entries WHERE id = ?`, cur).Scan(&g); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return out, nil
+			}
+			return nil, err
+		}
+		if !g.Valid {
+			return out, nil
+		}
+		out = append(out, g.Int64)
+		cur = g.Int64
+	}
+	return out, errors.New("accessory chain too long or cyclic")
+}
+
+// subtreeHeight is how many levels an item's accessory tree has (the item alone = 1).
+func subtreeHeight(q queryer, id int64, depth int) (int, error) {
+	if depth > 50 {
+		return 0, errors.New("accessory tree too deep or cyclic")
+	}
+	ids, err := accessoryIDs(q, id, false)
+	if err != nil {
+		return 0, err
+	}
+	best := 0
+	for _, c := range ids {
+		h, err := subtreeHeight(q, c, depth+1)
+		if err != nil {
+			return 0, err
+		}
+		if h > best {
+			best = h
+		}
+	}
+	return best + 1, nil
+}
+
+// descendantIDs lists every accessory below an item (any depth).
+func descendantIDs(q queryer, id int64) ([]int64, error) {
+	var out []int64
+	queue := []int64{id}
+	for len(queue) > 0 && len(out) < 10000 {
+		ids, err := accessoryIDs(q, queue[0], false)
+		if err != nil {
+			return nil, err
+		}
+		queue = append(queue[1:], ids...)
+		out = append(out, ids...)
+	}
+	return out, nil
+}
+
+// checkAccessoryPlace refuses a link acc → main that would make a loop or a tree deeper than maxAccessoryDepth.
+// accID 0 = a new item (no subtree yet).
+func checkAccessoryPlace(q queryer, accID, mainID int64, accName, mainName string) error {
+	chain, err := mainChain(q, mainID)
+	if err != nil {
+		return err
+	}
+	if accID != 0 {
+		for _, c := range chain {
+			if c == accID {
+				return userErr("%q already belongs (through %q) to %q – that would make a loop", mainName, describe(q, chain[0]), accName)
+			}
+		}
+	}
+	height := 1
+	if accID != 0 {
+		if height, err = subtreeHeight(q, accID, 0); err != nil {
+			return err
+		}
+	}
+	if len(chain)+1+height > maxAccessoryDepth {
+		return userErr("that would make the accessory tree deeper than %d levels", maxAccessoryDepth)
 	}
 	return nil
 }
@@ -152,7 +241,6 @@ func (s *Store) AttachJoin(accID, mainID int64, j JoinOpts, actor string) (Attac
 
 // joinMain lets a freshly attached accessory join its main item's open use and open loan (the first of each).
 func (s *Store) joinMain(tx queryer, accID, mainID int64, j JoinOpts, actor string) (joined, skipped []string, err error) {
-	no := false
 	if wantAccessories(j.JoinUse) {
 		us, err := queryUses(tx, `WHERE u.entry_id = ? AND u.ended IS NULL`, mainID)
 		if err != nil {
@@ -169,7 +257,7 @@ func (s *Store) joinMain(tx queryer, accID, mainID int64, j JoinOpts, actor stri
 			if u.Project != "" {
 				what += " for " + u.Project
 			}
-			_, err := s.startUse(tx, accID, UseRequest{ProjectID: pid, WithAccessories: &no, withUse: u.ID}, actor)
+			_, err := s.startUse(tx, accID, UseRequest{ProjectID: pid, withUse: u.ID}, actor)
 			if isUserErr(err) {
 				skipped = append(skipped, what+": "+err.Error())
 			} else if err != nil {
@@ -197,7 +285,7 @@ func (s *Store) joinMain(tx queryer, accID, mainID int64, j JoinOpts, actor stri
 		if len(ls) > 0 {
 			l := ls[0]
 			what := "lent to " + l.Holder
-			_, err := s.lendTx(tx, accID, LendRequest{Holder: l.Holder, Due: l.Due, WithAccessories: &no, withLoan: l.ID}, actor)
+			_, err := s.lendTx(tx, accID, LendRequest{Holder: l.Holder, Due: l.Due, withLoan: l.ID}, actor)
 			if isUserErr(err) {
 				skipped = append(skipped, what+": "+err.Error())
 			} else if err != nil {
@@ -262,13 +350,8 @@ func (s *Store) attachTx(tx queryer, accID, mainID int64, actor string) (Entry, 
 	if accID == mainID {
 		return acc, userErr("an item cannot belong to itself")
 	}
-	if main.GoesWith != nil {
-		return acc, userErr("%q itself belongs to %q – attach it to that one instead", main.Name, describe(tx, *main.GoesWith))
-	}
-	if own, err := accessoryIDs(tx, accID, false); err != nil {
+	if err := checkAccessoryPlace(tx, accID, mainID, acc.Name, main.Name); err != nil {
 		return acc, err
-	} else if len(own) > 0 {
-		return acc, userErr("%q has accessories of its own (%d) – only one level: detach those first", acc.Name, len(own))
 	}
 	if main.ParentID == nil {
 		return acc, userErr("%q has no location", main.Name)
@@ -308,7 +391,11 @@ func (s *Store) attachTx(tx queryer, accID, mainID int64, actor string) (Entry, 
 	if err := addEvent(tx, now, mainID, main.Name, "accessory", mainDetail, actor); err != nil {
 		return acc, err
 	}
-	if err := refreshFTS(tx, accID); err != nil {
+	// its own attached accessories come with it
+	if err := moveAccessoriesAlong(tx, now, accID, *main.ParentID, acc.Name, actor); err != nil {
+		return acc, err
+	}
+	if err := refreshTreeFTS(tx, accID); err != nil {
 		return acc, err
 	}
 	return getEntry(tx, accID)
@@ -365,6 +452,14 @@ func (s *Store) TakeOut(accID int64, to *int64, keepLink bool, actor string) (En
 		return acc, nil // already taken out there, nothing to do
 	}
 	if err := unlinkTx(tx, now, acc, keepLink, moved, toName, actor); err != nil {
+		return acc, err
+	}
+	if to != nil { // its own attached accessories go with it
+		if err := moveAccessoriesAlong(tx, now, accID, *to, acc.Name, actor); err != nil {
+			return acc, err
+		}
+	}
+	if err := refreshTreeFTS(tx, accID); err != nil {
 		return acc, err
 	}
 	if keepLink || moved != "" {
@@ -432,28 +527,61 @@ func releaseAccessories(q queryer, now, mainID int64, why, actor string) error {
 	return nil
 }
 
-// moveAccessoriesAlong puts the attached accessories of a main item where it now is.
+// moveAccessoriesAlong puts the attached accessories of a main item – and theirs, all the way down – where it now is.
 func moveAccessoriesAlong(q queryer, now, mainID, to int64, mainName, actor string) error {
+	return moveAlong(q, now, mainID, to, mainName, actor, 0)
+}
+
+func moveAlong(q queryer, now, mainID, to int64, mainName, actor string, depth int) error {
+	if depth > maxAccessoryDepth+2 {
+		return errors.New("accessory tree too deep or cyclic")
+	}
 	ids, err := accessoryIDs(q, mainID, true)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
+		if err := moveOne(q, now, id, to, mainName, actor); err != nil {
+			return err
+		}
 		e, err := getEntry(q, id)
 		if err != nil {
 			return err
 		}
-		from := ""
-		if e.ParentID != nil {
-			if *e.ParentID == to {
-				continue
-			}
-			from = describe(q, *e.ParentID)
-		}
-		if _, err := q.Exec(`UPDATE entries SET parent_id = ?, updated = ? WHERE id = ?`, to, now, id); err != nil {
+		if err := moveAlong(q, now, id, to, e.Name, actor, depth+1); err != nil {
 			return err
 		}
-		if err := addEvent(q, now, id, e.Name, "moved", from+" → "+describe(q, to)+" (with "+mainName+")", actor); err != nil {
+	}
+	return nil
+}
+
+func moveOne(q queryer, now, id, to int64, mainName, actor string) error {
+	e, err := getEntry(q, id)
+	if err != nil {
+		return err
+	}
+	from := ""
+	if e.ParentID != nil {
+		if *e.ParentID == to {
+			return nil
+		}
+		from = describe(q, *e.ParentID)
+	}
+	if _, err := q.Exec(`UPDATE entries SET parent_id = ?, updated = ? WHERE id = ?`, to, now, id); err != nil {
+		return err
+	}
+	return addEvent(q, now, id, e.Name, "moved", from+" → "+describe(q, to)+" (with "+mainName+")", actor)
+}
+
+// refreshTreeFTS rewrites the search rows of an item and everything below it (they are found by their main items'
+// names).
+func refreshTreeFTS(q queryer, id int64) error {
+	ids, err := descendantIDs(q, id)
+	if err != nil {
+		return err
+	}
+	for _, x := range append([]int64{id}, ids...) {
+		if err := refreshFTS(q, x); err != nil {
 			return err
 		}
 	}
@@ -476,8 +604,7 @@ func (s *Store) useAccessories(tx queryer, u *Use, r UseRequest, actor string) e
 			p := *u.ProjectID
 			pid = &p
 		}
-		no := false
-		_, err := s.startUse(tx, id, UseRequest{ProjectID: pid, WithAccessories: &no, withUse: u.ID}, actor)
+		cu, err := s.startUse(tx, id, UseRequest{ProjectID: pid, withUse: u.ID}, actor) // its attached ones follow
 		name := describe(tx, id)
 		if isUserErr(err) {
 			u.Skipped = append(u.Skipped, name+": "+err.Error())
@@ -486,7 +613,8 @@ func (s *Store) useAccessories(tx queryer, u *Use, r UseRequest, actor string) e
 		if err != nil {
 			return err
 		}
-		u.Along = append(u.Along, name)
+		u.Along = append(append(u.Along, name), cu.Along...)
+		u.Skipped = append(u.Skipped, cu.Skipped...)
 	}
 	return nil
 }
@@ -498,8 +626,7 @@ func (s *Store) lendAccessories(tx queryer, l *Loan, r LendRequest, actor string
 		return err
 	}
 	for _, id := range ids {
-		no := false
-		_, err := s.lendTx(tx, id, LendRequest{Holder: r.Holder, Due: r.Due, WithAccessories: &no, withLoan: l.ID}, actor)
+		cl, err := s.lendTx(tx, id, LendRequest{Holder: r.Holder, Due: r.Due, withLoan: l.ID}, actor) // its attached ones follow
 		name := describe(tx, id)
 		if isUserErr(err) {
 			l.Skipped = append(l.Skipped, name+": "+err.Error())
@@ -508,32 +635,49 @@ func (s *Store) lendAccessories(tx queryer, l *Loan, r LendRequest, actor string
 		if err != nil {
 			return err
 		}
-		l.Along = append(l.Along, name)
+		l.Along = append(append(l.Along, name), cl.Along...)
+		l.Skipped = append(l.Skipped, cl.Skipped...)
 	}
 	return nil
 }
 
-// accessorySummaries returns a main item's accessories with their paths (attached ones first).
+// accessorySummaries returns a main item's accessory tree, depth first (attached ones first on each level), each with
+// its path and depth (1 = belongs directly to the item).
 func (s *Store) accessorySummaries(mainID int64) ([]Summary, error) {
 	t, err := loadTree(s.db)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT `+summaryCols+` FROM entries e WHERE e.goes_with = ? ORDER BY e.attached DESC, e.name`, mainID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	out := []Summary{}
-	for rows.Next() {
-		x, err := scanSummary(rows)
-		if err != nil {
-			return nil, err
+	var walk func(id int64, depth int) error
+	walk = func(id int64, depth int) error {
+		if depth > maxAccessoryDepth+2 {
+			return nil
 		}
-		x.Path = t.path(x.ID)
-		out = append(out, x)
+		rows, err := s.db.Query(`SELECT `+summaryCols+` FROM entries e WHERE e.goes_with = ? ORDER BY e.attached DESC, e.name`, id)
+		if err != nil {
+			return err
+		}
+		var level []Summary
+		for rows.Next() {
+			x, err := scanSummary(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			x.Path, x.Depth = t.path(x.ID), depth
+			level = append(level, x)
+		}
+		rows.Close()
+		for _, x := range level {
+			out = append(out, x)
+			if err := walk(x.ID, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return out, rows.Err()
+	return out, walk(mainID, 1)
 }
 
 // summaryOf returns one entry as a list entry with its path.

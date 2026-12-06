@@ -249,7 +249,7 @@ func (s *Store) lendTx(tx queryer, id int64, r LendRequest, actor string) (Loan,
 	if err := addEvent(tx, now, id, e.Name, "lent", detail, actor); err != nil {
 		return l, err
 	}
-	if r.withLoan == 0 && e.Kind == KindItem && wantAccessories(r.WithAccessories) {
+	if e.Kind == KindItem && wantAccessories(r.WithAccessories) {
 		if err := s.lendAccessories(tx, &l, r, actor); err != nil {
 			return l, err
 		}

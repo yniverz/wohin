@@ -60,7 +60,9 @@ or "taken out" (still belongs to it, but lives elsewhere – get_entry of the ma
 away (keep_link=false: it no longer belongs). Taking a main item along, using or lending it includes its attached
 accessories (with_accessories=false: only the item itself); ending that use / returning that loan ends theirs too.
 Attaching (or adding with goes_with) to a main item that is in use or lent joins that use/loan by default – ask the
-user first and pass join_use / join_loan. One level only. When the user wants just the accessory: take it out to
+user first and pass join_use / join_loan. Accessories can have accessories (printer ← power supply ← IEC cable, up to
+5 levels, no loops); attached ones sit and move with the top item, taking out a middle one takes its attached ones
+along, and taking along/using/lending includes the whole attached tree. When the user wants just the accessory: take it out to
 another place (it still belongs) or disconnect it – there is no "taken out but nowhere"; moving it also takes it out.
 
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
@@ -144,7 +146,7 @@ var tools = []map[string]any{
 			"properties": entryFields["properties"], "ports": entryFields["ports"]}, "type")},
 	{"name": "move_entry", "description": "Move an entry (with everything inside it) somewhere else – same nesting rules as add_entry.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": ref}, "entry", "to")},
-	{"name": "attach_accessory", "description": "Make an item an accessory of another item (it belongs to / goes with it – e.g. a label printer's USB cable) and put it where that item is; also puts a taken-out accessory back. Both stay separate items. One level only (a main item is never itself an accessory). If the main item is in use or lent (get_entry shows it), ask the user whether the accessory joins that – join_use / join_loan, default yes.",
+	{"name": "attach_accessory", "description": "Make an item an accessory of another item (it belongs to / goes with it – e.g. a label printer's USB cable) and put it where that item is; also puts a taken-out accessory back. Both stay separate items. Accessories may have accessories (printer ← power supply ← IEC cable; up to 5 levels, no loops); the accessory's own attached ones come along. If the main item is in use or lent (get_entry shows it), ask the user whether the accessory joins that – join_use / join_loan, default yes.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "the main item: id or code"},
 			"join_use":  map[string]any{"type": "boolean", "description": "if the main item is in use: the accessory joins that use (default true – ask the user)"},
 			"join_loan": map[string]any{"type": "boolean", "description": "if the main item is lent: the accessory is lent along (default true – ask the user)"}}, "entry", "to")},
@@ -295,7 +297,10 @@ func belongsText(x store.Summary) string {
 func accessoryList(xs []store.Summary) []map[string]any {
 	out := make([]map[string]any, 0, len(xs))
 	for _, x := range xs {
-		m := map[string]any{"id": x.ID, "name": x.Name, "code": x.Code, "attached": x.Attached}
+		m := map[string]any{"id": x.ID, "name": x.Name, "code": x.Code, "attached": x.Attached, "depth": x.Depth}
+		if x.Depth > 1 {
+			m["belongs_to"] = x.MainName // nested: the accessory it belongs to
+		}
 		if !x.Attached {
 			m["location"] = pathText(x.Path)
 		}
@@ -311,7 +316,12 @@ func mainOf(f store.Full) any {
 	if f.Main == nil {
 		return nil
 	}
-	return map[string]any{"id": f.Main.ID, "name": f.Main.Name, "code": f.Main.Code, "location": pathText(f.Main.Path), "attached": f.Attached}
+	chain := make([]string, 0, len(f.Chain))
+	for _, c := range f.Chain {
+		chain = append(chain, c.Name)
+	}
+	return map[string]any{"id": f.Main.ID, "name": f.Main.Name, "code": f.Main.Code, "location": pathText(f.Main.Path), "attached": f.Attached,
+		"chain": strings.Join(chain, " → ")}
 }
 
 func joinText(joined, skipped []string) string {
