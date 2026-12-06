@@ -24,8 +24,10 @@ type Loan struct {
 	Returned  int64      `json:"returned,omitempty"`
 	CreatedBy string     `json:"created_by,omitempty"`
 	Overdue   bool       `json:"overdue,omitempty"`
-	UseID     int64      `json:"use_id,omitempty"` // lending to "me" became this use of the built-in project
-	Entry     *Summary   `json:"entry,omitempty"`  // in lists
+	UseID     int64      `json:"use_id,omitempty"`  // lending to "me" became this use of the built-in project
+	Along     []string   `json:"along,omitempty"`   // accessories lent together with it (in the answer to Lend)
+	Skipped   []string   `json:"skipped,omitempty"` // attached accessories that could not come along, and why
+	Entry     *Summary   `json:"entry,omitempty"`   // in lists
 	Path      []PathPart `json:"-"`
 }
 
@@ -126,6 +128,9 @@ type LendRequest struct {
 	Quantity *int64 `json:"quantity"`
 	Due      string `json:"due"` // YYYY-MM-DD, optional
 	Note     string `json:"note"`
+	// WithAccessories: the attached accessories go along (default true)
+	WithAccessories *bool `json:"with_accessories"`
+	withLoan        int64
 }
 
 func openLent(q queryer, id int64) (int64, int, error) {
@@ -158,6 +163,15 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 		return Loan{}, err
 	}
 	defer tx.Rollback()
+	l, err := s.lendTx(tx, id, r, actor)
+	if err != nil {
+		return l, err
+	}
+	return l, tx.Commit()
+}
+
+// lendTx is Lend inside a transaction (r already cleaned).
+func (s *Store) lendTx(tx queryer, id int64, r LendRequest, actor string) (Loan, error) {
 	e, err := getEntry(tx, id)
 	if err != nil {
 		return Loan{}, err
@@ -171,11 +185,12 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 		if r.Due != "" {
 			note = strings.TrimSpace(note + " (until " + r.Due + ")")
 		}
-		u, err := s.startUse(tx, id, UseRequest{Project: "me", Quantity: r.Quantity, Note: note}, actor)
+		u, err := s.startUse(tx, id, UseRequest{Project: "me", Quantity: r.Quantity, Note: note, WithAccessories: r.WithAccessories}, actor)
 		if err != nil {
 			return Loan{}, err
 		}
-		return Loan{EntryID: id, Holder: r.Holder, Quantity: u.Quantity, Since: u.Since, Due: r.Due, Note: r.Note, CreatedBy: actor, UseID: u.ID}, tx.Commit()
+		return Loan{EntryID: id, Holder: r.Holder, Quantity: u.Quantity, Since: u.Since, Due: r.Due, Note: r.Note, CreatedBy: actor, UseID: u.ID,
+			Along: u.Along, Skipped: u.Skipped}, nil
 	}
 	units, n, err := openLent(tx, id)
 	if err != nil {
@@ -207,8 +222,12 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 		}
 	}
 	now := s.unix()
-	res, err := tx.Exec(`INSERT INTO loans(entry_id, holder, quantity, since, due, note, created_by) VALUES (?,?,?,?,?,?,?)`,
-		id, r.Holder, nullInt(r.Quantity), now, r.Due, r.Note, actor)
+	var withLoan any
+	if r.withLoan != 0 {
+		withLoan = r.withLoan
+	}
+	res, err := tx.Exec(`INSERT INTO loans(entry_id, holder, quantity, since, due, note, created_by, with_loan) VALUES (?,?,?,?,?,?,?,?)`,
+		id, r.Holder, nullInt(r.Quantity), now, r.Due, r.Note, actor, withLoan)
 	if err != nil {
 		return Loan{}, err
 	}
@@ -221,10 +240,21 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 	if r.Due != "" {
 		detail += " until " + r.Due
 	}
+	if r.withLoan != 0 {
+		var mainID int64
+		if tx.QueryRow(`SELECT entry_id FROM loans WHERE id = ?`, r.withLoan).Scan(&mainID) == nil {
+			detail += " (with " + describe(tx, mainID) + ")"
+		}
+	}
 	if err := addEvent(tx, now, id, e.Name, "lent", detail, actor); err != nil {
 		return l, err
 	}
-	return l, tx.Commit()
+	if r.withLoan == 0 && e.Kind == KindItem && wantAccessories(r.WithAccessories) {
+		if err := s.lendAccessories(tx, &l, r, actor); err != nil {
+			return l, err
+		}
+	}
+	return l, nil
 }
 
 // ReturnLoan closes a loan.
@@ -246,9 +276,16 @@ func (s *Store) ReturnLoan(loanID int64, actor string) (Loan, error) {
 	if l.Returned != 0 {
 		return l, userErr("this loan was already returned")
 	}
-	now := s.unix()
-	if _, err := tx.Exec(`UPDATE loans SET returned = ? WHERE id = ?`, now, loanID); err != nil {
+	if err := returnLoanTx(tx, s.unix(), &l, actor); err != nil {
 		return l, err
+	}
+	return l, tx.Commit()
+}
+
+// returnLoanTx closes a loan and the loans of accessories that went along with it.
+func returnLoanTx(tx queryer, now int64, l *Loan, actor string) error {
+	if _, err := tx.Exec(`UPDATE loans SET returned = ? WHERE id = ?`, now, l.ID); err != nil {
+		return err
 	}
 	l.Returned = now
 	name := ""
@@ -260,9 +297,28 @@ func (s *Store) ReturnLoan(loanID int64, actor string) (Loan, error) {
 		detail = qtyText(l.Quantity) + " " + detail
 	}
 	if err := addEvent(tx, now, l.EntryID, name, "returned", detail, actor); err != nil {
-		return l, err
+		return err
 	}
-	return l, tx.Commit()
+	rows, err := tx.Query(`SELECT `+loanCols+` FROM loans WHERE with_loan = ? AND returned IS NULL`, l.ID)
+	if err != nil {
+		return err
+	}
+	var along []Loan
+	for rows.Next() {
+		a, err := scanLoan(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		along = append(along, a)
+	}
+	rows.Close()
+	for i := range along {
+		if err := returnLoanTx(tx, now, &along[i], actor); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const loanCols = `id, entry_id, holder, quantity, since, due, note, returned, created_by`

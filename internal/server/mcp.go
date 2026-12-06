@@ -53,6 +53,14 @@ to "me" is the same as taking it along (a use of the built-in project). Search r
 show all this – still suggest such things when they are the only or best option, but say they are in use or lent.
 Use set_in_use (with project), lend and return_item when the user tells you; list_loans / list_projects show what is out.
 
+Accessories: an item can belong to another item (the label printer's USB cable, a camera's charger). Both stay
+separate items with their own codes; the accessory is "attached" (with its main item: same place, moves along with it)
+or "taken out" (still belongs to it, but lives elsewhere – get_entry of the main item lists it with its location, so
+"the printer's cable is in box 12" is answerable). attach_accessory links (or puts back), take_out_accessory takes it
+away (keep_link=false: it no longer belongs). Taking a main item along, using or lending it includes its attached
+accessories (with_accessories=false: only the item itself); ending that use / returning that loan ends theirs too.
+One level only. When the user wants just the accessory, take it out first (or move it – that takes it out too).
+
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
 add_entry after the user agreed. Ask before deleting anything. Answer with the location path, e.g.
@@ -131,6 +139,10 @@ var tools = []map[string]any{
 			"properties": entryFields["properties"], "ports": entryFields["ports"]}, "type")},
 	{"name": "move_entry", "description": "Move an entry (with everything inside it) somewhere else – same nesting rules as add_entry.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": ref}, "entry", "to")},
+	{"name": "attach_accessory", "description": "Make an item an accessory of another item (it belongs to / goes with it – e.g. a label printer's USB cable) and put it where that item is; also puts a taken-out accessory back. Both stay separate items. One level only (a main item is never itself an accessory).",
+		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "the main item: id or code"}}, "entry", "to")},
+	{"name": "take_out_accessory", "description": "Take an accessory away from its main item, e.g. when the user needs just the cable. keep_link=true (default): it still belongs to it (the main item shows where it is); false: it no longer belongs to it. to: where it goes now (a place or box; default: stays where it is). move_entry on an attached accessory also takes it out.",
+		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "optional: place or box (id or code)"}, "keep_link": map[string]any{"type": "boolean"}}, "entry")},
 	{"name": "adjust_quantity", "description": "Add to or take from a counted entry's quantity (e.g. -2 when two batteries were used).",
 		"inputSchema": obj(map[string]any{"entry": ref, "delta": integer}, "entry", "delta")},
 	{"name": "add_code", "description": "Link an extra code (e.g. an existing barcode or a number on the box) to an entry, so scanning or searching it finds the entry.",
@@ -145,7 +157,8 @@ var tools = []map[string]any{
 	{"name": "list_standards", "description": "Known port standards (name, family, aliases), most used first; optional text filter.",
 		"inputSchema": obj(map[string]any{"query": str})},
 	{"name": "set_in_use", "description": "Mark an item as in use – for a project (id or name; a new name creates the project; \"me\" = the built-in \"with me / on the go\") or without one – or no longer in use. Counted things can be used in parts (quantity; default: all that is available); several uses at once are fine. in_use=false ends all its uses, or only use_id. note: details.",
-		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "project": str, "quantity": integer, "note": str, "use_id": integer}, "entry", "in_use")},
+		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "project": str, "quantity": integer, "note": str, "use_id": integer,
+			"with_accessories": map[string]any{"type": "boolean", "description": "default true: attached accessories come along"}}, "entry", "in_use")},
 	{"name": "list_projects", "description": "Projects (the built-in \"with me / on the go\" first, then active ones; finished ones with include_finished) with how many things are in use for each.",
 		"inputSchema": obj(map[string]any{"include_finished": map[string]any{"type": "boolean"}})},
 	{"name": "get_project", "description": "What is used for a project: the items in use for it now (with their places) and what was used for it before. project: id or name (\"me\" = with me / on the go).",
@@ -157,7 +170,8 @@ var tools = []map[string]any{
 	{"name": "finish_project", "description": "Finish a project; release_items=true also ends its uses (its items are no longer in use). It stays in the history. Ask the user whether the items go back to not in use.",
 		"inputSchema": obj(map[string]any{"project": str, "release_items": map[string]any{"type": "boolean"}}, "project")},
 	{"name": "lend", "description": "Record that an item or box is lent to someone (to: their name). to \"me\" = the user takes it along: recorded as in use for the built-in \"with me / on the go\" project. Counted things can be lent in parts (quantity; default: all that is available). due: optional return date YYYY-MM-DD.",
-		"inputSchema": obj(map[string]any{"entry": ref, "to": str, "quantity": integer, "due": map[string]any{"type": "string", "description": "YYYY-MM-DD"}, "note": str}, "entry", "to")},
+		"inputSchema": obj(map[string]any{"entry": ref, "to": str, "quantity": integer, "due": map[string]any{"type": "string", "description": "YYYY-MM-DD"}, "note": str,
+			"with_accessories": map[string]any{"type": "boolean", "description": "default true: attached accessories go along"}}, "entry", "to")},
 	{"name": "return_item", "description": "Mark a loan as returned: give the entry (if it has exactly one open loan) or the loan id from get_entry/list_loans.",
 		"inputSchema": obj(map[string]any{"entry": ref, "loan_id": integer})},
 	{"name": "list_loans", "description": "Everything that is lent out or checked out right now: holder, quantity, since, due date, overdue first.",
@@ -227,6 +241,8 @@ type mcpSummary struct {
 	Fuzzy    bool   `json:"similar_spelling,omitempty"`
 	InUse    string `json:"in_use,omitempty"` // "yes" or what it is used for
 	LentOut  string `json:"lent_out,omitempty"`
+	Belongs  string `json:"belongs_to,omitempty"`  // an accessory: its main item, "(attached)" or "(taken out)"
+	Accs     int    `json:"accessories,omitempty"` // a main item: how many accessories belong to it
 }
 
 func statusText(x store.Summary) (inUse, lent string) {
@@ -254,7 +270,52 @@ func statusText(x store.Summary) (inUse, lent string) {
 func summarize(x store.Summary) mcpSummary {
 	u, l := statusText(x)
 	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Label: x.Label, TypeID: x.TypeID, Code: x.Code, Category: x.Category, Quantity: x.Quantity,
-		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != "", InUse: u, LentOut: l}
+		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != "", InUse: u, LentOut: l, Belongs: belongsText(x), Accs: x.Accs}
+}
+
+func belongsText(x store.Summary) string {
+	if x.GoesWith == 0 {
+		return ""
+	}
+	state := "taken out"
+	if x.Attached {
+		state = "attached"
+	}
+	return fmt.Sprintf("%s (#%d, %s)", x.MainName, x.GoesWith, state)
+}
+
+// accessoryList shows a main item's accessories: attached ones are with it, others with their own location.
+func accessoryList(xs []store.Summary) []map[string]any {
+	out := make([]map[string]any, 0, len(xs))
+	for _, x := range xs {
+		m := map[string]any{"id": x.ID, "name": x.Name, "code": x.Code, "attached": x.Attached}
+		if !x.Attached {
+			m["location"] = pathText(x.Path)
+		}
+		if u, l := statusText(x); u != "" || l != "" {
+			m["in_use"], m["lent_out"] = u, l
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func mainOf(f store.Full) any {
+	if f.Main == nil {
+		return nil
+	}
+	return map[string]any{"id": f.Main.ID, "name": f.Main.Name, "code": f.Main.Code, "location": pathText(f.Main.Path), "attached": f.Attached}
+}
+
+func alongText(along, skipped []string) string {
+	t := ""
+	if len(along) > 0 {
+		t += "; accessories along: " + strings.Join(along, ", ")
+	}
+	if len(skipped) > 0 {
+		t += "; not along: " + strings.Join(skipped, "; ")
+	}
+	return t
 }
 
 type args map[string]any
@@ -517,7 +578,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
 			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
 			"in_use": f.InUse, "in_use_note": f.UseNote, "uses": f.Uses, "open_loans": f.Loans,
-			"contains": children, "history": hist}), nil
+			"contains": children, "accessories": accessoryList(f.Accs), "belongs_to": mainOf(f), "history": hist}), nil
 	case "list_children":
 		var parent *int64
 		if _, ok := a.str("entry"); ok {
@@ -684,6 +745,48 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		p, _ := s.st.Path(id)
 		e, _ := s.st.Get(id)
 		return textResult(fmt.Sprintf("moved %q – now in %s", e.Name, pathText(p)), false), nil
+	case "attach_accessory":
+		id, err := s.resolve(a, "entry")
+		if err != nil {
+			return nil, err
+		}
+		to, err := s.resolve(a, "to")
+		if err != nil {
+			return nil, err
+		}
+		e, err := s.st.Attach(id, to, who)
+		if err != nil {
+			return nil, err
+		}
+		m, _ := s.st.Get(to)
+		p, _ := s.st.Path(id)
+		return textResult(fmt.Sprintf("%q now belongs to %q and is with it in %s", e.Name, m.Name, pathText(p)), false), nil
+	case "take_out_accessory":
+		id, err := s.resolve(a, "entry")
+		if err != nil {
+			return nil, err
+		}
+		var to *int64
+		if v, ok := a.str("to"); ok && strings.TrimSpace(v) != "" {
+			t, err := s.resolve(a, "to")
+			if err != nil {
+				return nil, err
+			}
+			to = &t
+		}
+		keep := true
+		if k, ok := a["keep_link"].(bool); ok {
+			keep = k
+		}
+		e, err := s.st.TakeOut(id, to, keep, who)
+		if err != nil {
+			return nil, err
+		}
+		p, _ := s.st.Path(id)
+		if keep {
+			return textResult(fmt.Sprintf("%q taken out – still belongs to its main item, now in %s", e.Name, pathText(p)), false), nil
+		}
+		return textResult(fmt.Sprintf("%q no longer belongs to another item – it is in %s", e.Name, pathText(p)), false), nil
 	case "adjust_quantity":
 		id, err := s.resolve(a, "entry")
 		if err != nil {
@@ -813,8 +916,12 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		note, _ := a.str("note")
 		pv, hasProject := a.str("project")
 		q, hasQty := a.num("quantity")
-		if on && (hasProject && strings.TrimSpace(pv) != "" || hasQty) {
+		withAcc, hasWith := a["with_accessories"].(bool)
+		if on && (hasProject && strings.TrimSpace(pv) != "" || hasQty || hasWith) {
 			req := store.UseRequest{Note: note}
+			if hasWith {
+				req.WithAccessories = &withAcc
+			}
 			if pid, ok := s.projectRef(pv); ok {
 				req.ProjectID = &pid
 			} else {
@@ -831,7 +938,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			if u.Project != "" {
 				msg += " for " + u.Project
 			}
-			return textResult(fmt.Sprintf("%s (use_id %d)", msg, u.ID), false), nil
+			return textResult(fmt.Sprintf("%s (use_id %d)%s", msg, u.ID, alongText(u.Along, u.Skipped)), false), nil
 		}
 		if !on {
 			if uid, ok := a.num("use_id"); ok && uid > 0 {
@@ -846,7 +953,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			return nil, err
 		}
 		if e.InUse {
-			return textResult(fmt.Sprintf("%q is now marked in use", e.Name), false), nil
+			return textResult(fmt.Sprintf("%q is now marked in use (attached accessories too, if any – see get_entry)", e.Name), false), nil
 		}
 		return textResult(fmt.Sprintf("%q is no longer in use", e.Name), false), nil
 	case "lend":
@@ -861,14 +968,17 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		if q, ok := a.num("quantity"); ok {
 			req.Quantity = &q
 		}
+		if w, ok := a["with_accessories"].(bool); ok {
+			req.WithAccessories = &w
+		}
 		l, err := s.st.Lend(id, req, who)
 		if err != nil {
 			return nil, err
 		}
 		if l.UseID != 0 {
-			return textResult(fmt.Sprintf("recorded as taken along – in use for the built-in \"with me\" project (use_id %d)", l.UseID), false), nil
+			return textResult(fmt.Sprintf("recorded as taken along – in use for the built-in \"with me\" project (use_id %d)%s", l.UseID, alongText(l.Along, l.Skipped)), false), nil
 		}
-		return jsonResult(map[string]any{"loan_id": l.ID, "to": l.Holder, "quantity": l.Quantity, "due": l.Due}), nil
+		return jsonResult(map[string]any{"loan_id": l.ID, "to": l.Holder, "quantity": l.Quantity, "due": l.Due, "accessories_along": l.Along, "accessories_skipped": l.Skipped}), nil
 	case "return_item":
 		var loanID int64
 		if n, ok := a.num("loan_id"); ok && n > 0 {

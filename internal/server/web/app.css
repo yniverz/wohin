@@ -59,6 +59,13 @@ body { overscroll-behavior: none; }
 .list .li .status { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .list .empty-li { padding: 14px 18px; color: var(--muted); font-size: 13px; }
 .list .li.pick { cursor: pointer; }
+.list .li.acc { padding-left: 40px; }
+.list .li.acc .th { width: 32px; height: 32px; }
+.list .accrow { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.list .accrow:last-child { border-bottom: 0; }
+.list .accrow .li { flex: 1; border-bottom: 0; padding-left: 18px; }
+.list .accrow .accbtns { display: flex; gap: 6px; padding-right: 14px; flex: none; }
+label.check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .list .li.sel { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); }
 
 /* photos */
@@ -141,4 +148,7 @@ dialog { width: min(560px, calc(100vw - 24px)); }
   .topbar .search { order: 3; flex-basis: 100%; max-width: none; }
   .topbar .nav { margin-left: auto; }
   .list .li { padding: 10px 14px; }
+  .list .accrow { flex-wrap: wrap; }
+  .list .accrow .li { flex-basis: 100%; }
+  .list .accrow .accbtns { padding: 0 14px 10px 54px; }
 }

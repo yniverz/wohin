@@ -28,6 +28,11 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   free its things. One project is built in: **with me / on the go** – "Take along" puts something there without
   inventing a project name. Items and boxes can be **lent** to other people (holder, quantity, due date; overdue
   first); lending to "me" is the same as taking it along. Connect and What fits still show busy things, with a hint.
+- **Accessories**: an item can belong to another item (a label printer's USB cable). Both stay separate items with
+  their own codes and history. Attached, the accessory sits where its main item sits, is listed under it and moves
+  with it; taken out (or moved on its own) it lives elsewhere but still shows on the main item with its location; put
+  it back, detach it for good, or attach a different one. Taking along, using or lending the main item includes its
+  attached accessories (switchable); ending that use or returning that loan ends theirs too. One level only.
 - **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
   extra codes match exactly.
 - **Codes and labels**: boxes get an automatic code (`W-0042`) or the one you wrote on them (`12`, `K3`). Existing
@@ -40,7 +45,7 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
   suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
-  mark in use (with project), projects (list/get/create/update/finish), lend, return, list loans, search/get/update types, delete (empty entries only), photos, recent changes.
+  mark in use (with project), accessories (attach / take out), projects (list/get/create/update/finish), lend, return, list loans, search/get/update types, delete (empty entries only), photos, recent changes.
 
 ## Run
 

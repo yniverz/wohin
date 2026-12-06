@@ -46,7 +46,10 @@ type Use struct {
 	Ended     int64    `json:"ended,omitempty"`
 	Note      string   `json:"note,omitempty"`
 	CreatedBy string   `json:"created_by,omitempty"`
-	Entry     *Summary `json:"entry,omitempty"` // in project pages
+	Entry     *Summary `json:"entry,omitempty"`    // in project pages
+	WithUse   int64    `json:"with_use,omitempty"` // started together with this use of its main item
+	Along     []string `json:"along,omitempty"`    // accessories taken along (in the answer to StartUse)
+	Skipped   []string `json:"skipped,omitempty"`  // attached accessories that could not come along, and why
 }
 
 // UseRequest starts a use. Project: an existing project's id, or a name (an existing project of that name, a new one
@@ -56,6 +59,9 @@ type UseRequest struct {
 	Project   string `json:"project"`
 	Quantity  *int64 `json:"quantity"`
 	Note      string `json:"note"`
+	// WithAccessories: the attached accessories come along (default true)
+	WithAccessories *bool `json:"with_accessories"`
+	withUse         int64
 }
 
 // ProjectPatch changes a project; nil = keep.
@@ -95,6 +101,11 @@ CREATE TABLE IF NOT EXISTS uses (
 );
 CREATE INDEX IF NOT EXISTS uses_entry ON uses(entry_id, ended);
 CREATE INDEX IF NOT EXISTS uses_project ON uses(project_id, ended);`); err != nil {
+		return err
+	}
+	if err := addColumns(s.db, "uses", map[string]string{
+		"with_use": `ALTER TABLE uses ADD COLUMN with_use INTEGER`, // started together with this use of the main item (accessories)
+	}); err != nil {
 		return err
 	}
 	var n int
@@ -359,12 +370,16 @@ func (s *Store) startUse(tx queryer, entryID int64, r UseRequest, actor string) 
 	if pid != 0 {
 		pidArg = pid
 	}
-	res, err := tx.Exec(`INSERT INTO uses(entry_id, project_id, quantity, since, note, created_by) VALUES (?,?,?,?,?,?)`,
-		entryID, pidArg, nullInt(r.Quantity), now, r.Note, actor)
+	var withUse any
+	if r.withUse != 0 {
+		withUse = r.withUse
+	}
+	res, err := tx.Exec(`INSERT INTO uses(entry_id, project_id, quantity, since, note, created_by, with_use) VALUES (?,?,?,?,?,?,?)`,
+		entryID, pidArg, nullInt(r.Quantity), now, r.Note, actor, withUse)
 	if err != nil {
 		return Use{}, err
 	}
-	u := Use{EntryID: entryID, Project: pname, Quantity: r.Quantity, Since: now, Note: r.Note, CreatedBy: actor}
+	u := Use{EntryID: entryID, Project: pname, Quantity: r.Quantity, Since: now, Note: r.Note, CreatedBy: actor, WithUse: r.withUse}
 	u.ID, _ = res.LastInsertId()
 	if pid != 0 {
 		u.ProjectID = &pid
@@ -379,10 +394,24 @@ func (s *Store) startUse(tx queryer, entryID int64, r UseRequest, actor string) 
 	if r.Note != "" {
 		detail += ": " + r.Note
 	}
+	if r.withUse != 0 {
+		var mainID int64
+		if tx.QueryRow(`SELECT entry_id FROM uses WHERE id = ?`, r.withUse).Scan(&mainID) == nil {
+			detail += " (with " + describe(tx, mainID) + ")"
+		}
+	}
 	if err := addEvent(tx, now, entryID, e.Name, "in_use", detail, actor); err != nil {
 		return u, err
 	}
-	return u, syncUseCache(tx, entryID)
+	if err := syncUseCache(tx, entryID); err != nil {
+		return u, err
+	}
+	if r.withUse == 0 && wantAccessories(r.WithAccessories) {
+		if err := s.useAccessories(tx, &u, r, actor); err != nil {
+			return u, err
+		}
+	}
+	return u, nil
 }
 
 // StartUse marks (part of) an item as in use, for a project or without one.
@@ -402,8 +431,12 @@ func (s *Store) StartUse(entryID int64, r UseRequest, actor string) (Use, error)
 }
 
 func endUse(q queryer, now int64, u Use, actor string) error {
-	if _, err := q.Exec(`UPDATE uses SET ended = ? WHERE id = ?`, now, u.ID); err != nil {
+	res, err := q.Exec(`UPDATE uses SET ended = ? WHERE id = ? AND ended IS NULL`, now, u.ID)
+	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // already ended (e.g. together with its main item's use)
 	}
 	name := ""
 	if e, err := getEntry(q, u.EntryID); err == nil {
@@ -419,7 +452,20 @@ func endUse(q queryer, now int64, u Use, actor string) error {
 	if err := addEvent(q, now, u.EntryID, name, "in_use", detail, actor); err != nil {
 		return err
 	}
-	return syncUseCache(q, u.EntryID)
+	if err := syncUseCache(q, u.EntryID); err != nil {
+		return err
+	}
+	// accessories that came along end with it
+	along, err := queryUses(q, `WHERE u.with_use = ? AND u.ended IS NULL`, u.ID)
+	if err != nil {
+		return err
+	}
+	for _, a := range along {
+		if err := endUse(q, now, a, actor); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EndUse ends one use.
@@ -462,7 +508,7 @@ func (s *Store) endAllUses(q queryer, entryID int64, actor string) error {
 	return nil
 }
 
-const useCols = `u.id, u.entry_id, u.project_id, COALESCE(p.name, ''), COALESCE(p.builtin, 0), u.quantity, u.since, u.ended, u.note, u.created_by`
+const useCols = `u.id, u.entry_id, u.project_id, COALESCE(p.name, ''), COALESCE(p.builtin, 0), u.quantity, u.since, u.ended, u.note, u.created_by, COALESCE(u.with_use, 0)`
 
 func queryUses(q queryer, where string, args ...any) ([]Use, error) {
 	rows, err := q.Query(`SELECT `+useCols+` FROM uses u LEFT JOIN projects p ON p.id = u.project_id `+where+` ORDER BY u.since, u.id`, args...)
@@ -475,7 +521,7 @@ func queryUses(q queryer, where string, args ...any) ([]Use, error) {
 		var u Use
 		var pid, qty, ended sql.NullInt64
 		var builtin int
-		if err := rows.Scan(&u.ID, &u.EntryID, &pid, &u.Project, &builtin, &qty, &u.Since, &ended, &u.Note, &u.CreatedBy); err != nil {
+		if err := rows.Scan(&u.ID, &u.EntryID, &pid, &u.Project, &builtin, &qty, &u.Since, &ended, &u.Note, &u.CreatedBy, &u.WithUse); err != nil {
 			return nil, err
 		}
 		if pid.Valid {

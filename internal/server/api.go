@@ -123,6 +123,79 @@ func (s *Server) del(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// refTo resolves an entry given as id or code.
+func (s *Server) refTo(id int64, code string) (int64, error) {
+	if id == 0 && strings.TrimSpace(code) != "" {
+		to, err := s.st.ByCode(code)
+		if err != nil {
+			return 0, &store.UserError{Msg: fmt.Sprintf("no entry has the code %q", code)}
+		}
+		return to, nil
+	}
+	return id, nil
+}
+
+// attach makes the entry an accessory of another item (or puts it back with it).
+func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		To   int64  `json:"to"`
+		Code string `json:"code"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	to, err := s.refTo(body.To, body.Code)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	e, err := s.st.Attach(id, to, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+// takeOut takes an accessory away from its main item (keep_link, default true) and optionally puts it elsewhere.
+func (s *Server) takeOut(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		To       int64  `json:"to"`
+		Code     string `json:"code"`
+		KeepLink *bool  `json:"keep_link"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	var to *int64
+	if body.To != 0 || body.Code != "" {
+		t, err := s.refTo(body.To, body.Code)
+		if err != nil {
+			s.writeErr(w, err)
+			return
+		}
+		to = &t
+	}
+	e, err := s.st.TakeOut(id, to, body.KeepLink == nil || *body.KeepLink, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
 func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
 	if !ok {

@@ -34,6 +34,8 @@ type Entry struct {
 	TypeID      *int64   `json:"type_id"`         // items: their type (name, category, tags, description, unit, props, ports come from it)
 	Label       string   `json:"label,omitempty"` // items: what tells this one apart ("home server", "#2")
 	Direct      bool     `json:"direct"`          // sites only: the site is itself one place (a car) – boxes and items go directly in
+	GoesWith    *int64   `json:"goes_with"`       // items: the item this one belongs to (an accessory)
+	Attached    bool     `json:"attached"`        // accessories: with their main item right now (else taken out)
 	InUse       bool     `json:"in_use"`
 	UseNote     string   `json:"in_use_note,omitempty"`
 	UseSince    int64    `json:"in_use_since,omitempty"`
@@ -71,6 +73,10 @@ type Summary struct {
 	LentTo   string     `json:"lent_to,omitempty"` // holder of the oldest open loan
 	Due      string     `json:"due,omitempty"`     // earliest due date of the open loans (YYYY-MM-DD)
 	Overdue  bool       `json:"overdue,omitempty"`
+	GoesWith int64      `json:"goes_with,omitempty"`      // an accessory: the item it belongs to
+	MainName string     `json:"goes_with_name,omitempty"` // … and its name
+	Attached bool       `json:"attached,omitempty"`       // … and it is with it right now
+	Accs     int        `json:"accessories,omitempty"`    // a main item: how many accessories belong to it
 }
 
 // Alias is an extra code (e.g. an existing barcode) that points to an entry.
@@ -109,9 +115,11 @@ type Full struct {
 	Loans    []Loan     `json:"loans"` // open loans
 	Aliases  []Alias    `json:"aliases"`
 	History  []Event    `json:"history"`
+	Accs     []Summary  `json:"accessories"`          // items: what belongs to it (attached ones first, others with their path)
+	Main     *Summary   `json:"belongs_to,omitempty"` // accessories: the item it belongs to (with its path)
 }
 
-const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label`
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label, goes_with, attached`
 
 func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
@@ -119,10 +127,15 @@ func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var code sql.NullString
 	var tags, props string
 	var inUse, direct int
-	var since, typeID sql.NullInt64
+	var since, typeID, goesWith sql.NullInt64
+	var attached int
 	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
-		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct, &typeID, &e.Label)
-	e.InUse, e.UseSince, e.Direct = inUse == 1, since.Int64, direct == 1
+		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct, &typeID, &e.Label, &goesWith, &attached)
+	e.InUse, e.UseSince, e.Direct, e.Attached = inUse == 1, since.Int64, direct == 1, attached == 1
+	if goesWith.Valid {
+		g := goesWith.Int64
+		e.GoesWith = &g
+	}
 	if typeID.Valid {
 		t := typeID.Int64
 		e.TypeID = &t
@@ -381,6 +394,12 @@ func refreshFTS(q queryer, id int64) error {
 	if ports, err := loadPorts(q, id); err == nil {
 		for _, p := range ports {
 			props = append(props, p.Standard+" "+p.Side+" "+p.Label)
+		}
+	}
+	if e.GoesWith != nil { // an accessory is found by its main item's name too
+		var mn string
+		if q.QueryRow(`SELECT name || ' ' || label FROM entries WHERE id = ?`, *e.GoesWith).Scan(&mn) == nil {
+			props = append(props, mn)
 		}
 	}
 	if _, err := q.Exec(`DELETE FROM entries_fts WHERE rowid = ?`, id); err != nil {
@@ -712,6 +731,21 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 			return e, err
 		}
 	}
+	if e.Kind != KindItem && old.Kind == KindItem { // only items belong to items
+		now := s.unix()
+		if err := releaseAccessories(tx, now, id, "it is no longer an item", actor); err != nil {
+			return e, err
+		}
+		if old.GoesWith != nil {
+			if _, err := tx.Exec(`UPDATE entries SET goes_with = NULL, attached = 0 WHERE id = ?`, id); err != nil {
+				return e, err
+			}
+			if err := addEvent(tx, now, *old.GoesWith, describe(tx, *old.GoesWith), "accessory", "− "+old.Name+" (no longer an item)", actor); err != nil {
+				return e, err
+			}
+			e.GoesWith, e.Attached = nil, false
+		}
+	}
 	if e.Kind != KindItem && old.InUse { // only items can be in use
 		if err := s.endAllUses(tx, id, actor); err != nil {
 			return e, err
@@ -733,6 +767,15 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	}
 	if err := refreshFTS(tx, id); err != nil {
 		return e, err
+	}
+	if accs, err := accessoryIDs(tx, id, false); err != nil {
+		return e, err
+	} else {
+		for _, a := range accs { // they are found by this item's name
+			if err := refreshFTS(tx, a); err != nil {
+				return e, err
+			}
+		}
 	}
 	detail := strings.Join(changed, ", ")
 	action := "edited"
@@ -838,6 +881,17 @@ func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 	if err := addEvent(tx, e.Updated, id, e.Name, "moved", from+" → "+describe(tx, to), actor); err != nil {
 		return e, err
 	}
+	// an attached accessory moved on its own is taken out (it still belongs to its main item) …
+	if e.GoesWith != nil && e.Attached {
+		if err := unlinkTx(tx, e.Updated, e, true, "", "", actor); err != nil {
+			return e, err
+		}
+		e.Attached = false
+	}
+	// … and a main item takes its attached accessories along
+	if err := moveAccessoriesAlong(tx, e.Updated, id, to, e.Name, actor); err != nil {
+		return e, err
+	}
 	return e, tx.Commit()
 }
 
@@ -860,6 +914,15 @@ func (s *Store) Delete(id int64, actor string) ([]string, error) {
 	}
 	if n > 0 {
 		return nil, userErr("%q still contains %d entries – move or delete them first", e.Name, n)
+	}
+	now := s.unix()
+	if err := releaseAccessories(tx, now, id, "it was deleted", actor); err != nil {
+		return nil, err
+	}
+	if e.GoesWith != nil {
+		if err := addEvent(tx, now, *e.GoesWith, describe(tx, *e.GoesWith), "accessory", "− "+e.Name+" (deleted)", actor); err != nil {
+			return nil, err
+		}
 	}
 	var files []string
 	rows, err := tx.Query(`SELECT file FROM photos WHERE entry_id = ?`, id)
@@ -952,17 +1015,20 @@ const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.q
 	COALESCE((SELECT l.holder FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL ORDER BY l.since, l.id LIMIT 1), ''),
 	COALESCE((SELECT MIN(l.due) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL AND l.due != ''), ''),
 	COALESCE((SELECT SUM(COALESCE(u.quantity, 1)) FROM uses u WHERE u.entry_id = e.id AND u.ended IS NULL), 0),
+	COALESCE(e.goes_with, 0), e.attached,
+	COALESCE((SELECT g.name || CASE WHEN g.label != '' THEN ' (' || g.label || ')' ELSE '' END FROM entries g WHERE g.id = e.goes_with), ''),
+	(SELECT COUNT(*) FROM entries a WHERE a.goes_with = e.id),
 	(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id),
 	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), '')`
 
 func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, error) {
 	var x Summary
 	var qty sql.NullInt64
-	var inUse, direct int
+	var inUse, direct, attached int
 	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Label, &x.TypeID, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due, &x.Used,
-		&x.Children, &x.Thumb}, extra...)
+		&x.GoesWith, &attached, &x.MainName, &x.Accs, &x.Children, &x.Thumb}, extra...)
 	err := sc.Scan(dest...)
-	x.InUse, x.Direct = inUse == 1, direct == 1
+	x.InUse, x.Direct, x.Attached = inUse == 1, direct == 1, attached == 1
 	x.Overdue = x.Due != "" && x.Due < today()
 	if qty.Valid {
 		q := qty.Int64
@@ -1071,6 +1137,14 @@ func (s *Store) GetFull(id int64) (Full, error) {
 	}
 	if f.History, err = s.History(id, 30); err != nil {
 		return f, err
+	}
+	if f.Accs, err = s.accessorySummaries(id); err != nil {
+		return f, err
+	}
+	if e.GoesWith != nil {
+		if f.Main, err = s.summaryOf(*e.GoesWith); err != nil {
+			return f, err
+		}
 	}
 	return f, nil
 }

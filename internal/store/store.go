@@ -152,6 +152,10 @@ func Open(cfg Config) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if err := st.ensureAccessories(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
 	if err := st.ensurePorts(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("schema: %w", err)

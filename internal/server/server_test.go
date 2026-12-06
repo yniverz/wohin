@@ -375,6 +375,33 @@ func TestAPITokens(t *testing.T) {
 	if !strings.Contains(body, "read-only") {
 		t.Fatal("finish_project with read token", body)
 	}
+	// accessories
+	call(rw, `{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"Label printer","parent":"2"}}}`)
+	call(rw, `{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","name":"USB mini cable","parent":"2"}}}`)
+	_, body = call(ro, `{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"attach_accessory","arguments":{"entry":"10","to":"9"}}}`)
+	if !strings.Contains(body, "read-only") {
+		t.Fatal("attach with read token", body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"attach_accessory","arguments":{"entry":"10","to":"9"}}}`)
+	if !strings.Contains(body, "now belongs to") {
+		t.Fatal("attach", body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"lend","arguments":{"entry":"9","to":"Max"}}}`)
+	if !strings.Contains(body, `accessories_along`) || !strings.Contains(body, "USB mini cable") {
+		t.Fatal("lend with accessories", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"get_entry","arguments":{"entry":"10"}}}`)
+	if !strings.Contains(body, `belongs_to`) || !strings.Contains(body, "Label printer") {
+		t.Fatal("get_entry accessory", body)
+	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":46,"method":"tools/call","params":{"name":"take_out_accessory","arguments":{"entry":"10"}}}`)
+	if !strings.Contains(body, "taken out") {
+		t.Fatal("take out", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":47,"method":"tools/call","params":{"name":"get_entry","arguments":{"entry":"9"}}}`)
+	if !strings.Contains(body, `\"attached\": false`) && !strings.Contains(body, `\"attached\":false`) {
+		t.Fatal("get_entry main", body)
+	}
 	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	if !strings.Contains(body, `"actor":"token:agent write"`) {
 		t.Fatal("actor", body)

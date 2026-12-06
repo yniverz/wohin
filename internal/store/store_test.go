@@ -665,3 +665,161 @@ func TestUsesMigration(t *testing.T) {
 		t.Fatalf("loan still open: %+v", ls)
 	}
 }
+
+func TestAccessories(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	shelf := mk(t, s, KindPlace, "Shelf", &home.ID, nil)
+	box := mk(t, s, KindBox, "Box 12", &room.ID, nil)
+	printer := mk(t, s, KindItem, "Label printer", &room.ID, nil)
+	cable := mk(t, s, KindItem, "USB mini cable", &box.ID, nil)
+	cable2 := mk(t, s, KindItem, "Spare USB mini cable", &box.ID, nil)
+	tape := mk(t, s, KindItem, "Tape 24mm", &room.ID, func(e *Entry) { e.Quantity = ptr(3) })
+
+	// attach: the cable goes where the printer is
+	got, err := s.Attach(cable.ID, printer.ID, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GoesWith == nil || *got.GoesWith != printer.ID || !got.Attached || *got.ParentID != room.ID {
+		t.Fatalf("attached = %+v", got)
+	}
+	if _, err := s.Attach(tape.ID, printer.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	// rules: one level, items only, not itself
+	if _, err := s.Attach(cable2.ID, cable.ID, "t"); err == nil {
+		t.Fatal("accessory of an accessory accepted")
+	}
+	if _, err := s.Attach(printer.ID, cable2.ID, "t"); err == nil {
+		t.Fatal("main item with accessories became an accessory")
+	}
+	if _, err := s.Attach(box.ID, printer.ID, "t"); err == nil {
+		t.Fatal("box attached")
+	}
+	if _, err := s.Attach(printer.ID, printer.ID, "t"); err == nil {
+		t.Fatal("self attach accepted")
+	}
+	// the main item moves → attached accessories come along
+	if _, err := s.Move(printer.ID, home.ID, "t"); err == nil {
+		t.Fatal("item moved directly into a site")
+	}
+	cupboard := shelf
+	if _, err := s.Move(printer.ID, cupboard.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(cable.ID); *c.ParentID != cupboard.ID || !c.Attached {
+		t.Fatalf("cable after main moved: %+v", c)
+	}
+	f, err := s.GetFull(printer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Accs) != 2 {
+		t.Fatalf("accessories = %+v", f.Accs)
+	}
+	// search for the main item's name finds its accessories too
+	hits, _ := s.Search("label printer", "", 10)
+	foundCable := false
+	for _, h := range hits {
+		if h.ID == cable.ID && h.MainName == "Label printer" {
+			foundCable = true
+		}
+	}
+	if !foundCable {
+		t.Fatalf("search hits = %+v", hits)
+	}
+	// taking along takes the attached ones too; ending ends theirs
+	u, err := s.StartUse(printer.ID, UseRequest{Project: "me"}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(u.Along) != 2 {
+		t.Fatalf("along = %v skipped = %v", u.Along, u.Skipped)
+	}
+	if c, _ := s.Get(tape.ID); !c.InUse {
+		t.Fatal("tape not in use with the printer")
+	}
+	if _, err := s.EndUse(u.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(cable.ID); c.InUse {
+		t.Fatal("cable still in use after the printer's use ended")
+	}
+	// without accessories
+	no := false
+	u, _ = s.StartUse(printer.ID, UseRequest{WithAccessories: &no}, "t")
+	if len(u.Along) != 0 {
+		t.Fatalf("along = %v", u.Along)
+	}
+	s.EndUse(u.ID, "t")
+	// lending: together, returned together; one already lent is skipped
+	if _, err := s.Lend(cable.ID, LendRequest{Holder: "Anna"}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	l, err := s.Lend(printer.ID, LendRequest{Holder: "Ben", Due: "2030-01-01"}, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Along) != 1 || len(l.Skipped) != 1 {
+		t.Fatalf("lend along = %v skipped = %v", l.Along, l.Skipped)
+	}
+	if _, err := s.ReturnLoan(l.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if ls, _ := s.EntryLoans(tape.ID); len(ls) != 0 {
+		t.Fatalf("tape loans still open: %+v", ls)
+	}
+	if ls, _ := s.EntryLoans(cable.ID); len(ls) != 1 {
+		t.Fatalf("Anna's loan of the cable must stay: %+v", ls)
+	}
+	// moving an attached accessory on its own takes it out (it still belongs)
+	if _, err := s.Move(cable.ID, room.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := s.Get(cable.ID)
+	if c.Attached || c.GoesWith == nil {
+		t.Fatalf("cable after own move: %+v", c)
+	}
+	if _, err := s.Move(printer.ID, room.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(cable.ID); *c.ParentID != room.ID {
+		t.Fatal("taken-out cable moved with the printer")
+	}
+	// put back, take out into the box, detach for good
+	if _, err := s.Attach(cable.ID, printer.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.TakeOut(cable.ID, &box.ID, true, "t")
+	if err != nil || c.Attached || *c.ParentID != box.ID || c.GoesWith == nil {
+		t.Fatalf("take out: %+v %v", c, err)
+	}
+	c, err = s.TakeOut(cable.ID, nil, false, "t")
+	if err != nil || c.GoesWith != nil {
+		t.Fatalf("detach: %+v %v", c, err)
+	}
+	// a different cable instead
+	if _, err := s.Attach(cable2.ID, printer.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	// deleting the main item frees its accessories
+	if _, err := s.Delete(printer.ID, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(cable2.ID); c.GoesWith != nil || c.Attached || *c.ParentID != room.ID {
+		t.Fatalf("after main deleted: %+v", c)
+	}
+	// history on both sides
+	h, _ := s.History(cable.ID, 50)
+	actions := map[string]bool{}
+	for _, ev := range h {
+		actions[ev.Action] = true
+	}
+	for _, a := range []string{"attached", "taken out", "detached", "moved"} {
+		if !actions[a] {
+			t.Fatalf("cable history lacks %q: %+v", a, h)
+		}
+	}
+}
