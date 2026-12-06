@@ -125,7 +125,8 @@ var tools = []map[string]any{
 			"label":          map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""},
 			"in_use":         map[string]any{"type": "boolean", "description": "items: mark it in use right away (installed/running somewhere), like set_in_use"},
 			"in_use_note":    map[string]any{"type": "string", "description": "items, with in_use: details"},
-			"in_use_project": map[string]any{"type": "string", "description": "items, with in_use: project id or name (new names create one; \"me\" = with me / on the go)"}}), "kind")},
+			"in_use_project": map[string]any{"type": "string", "description": "items, with in_use: project id or name (new names create one; \"me\" = with me / on the go)"},
+			"goes_with":      map[string]any{"type": "string", "description": "items: the item it belongs to (id or code), e.g. the device a new cable belongs to – it is created attached to it, in its place (leave parent out)"}}), "kind")},
 	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). For items, name/category/tags/description/unit/properties/ports belong to the type and change for all its items; label, quantity, code, notes are the item's own; type switches the item to another (or a new) type. properties replaces all properties; code \"\" removes the code.",
 		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}},
 			"type": map[string]any{"type": "string", "description": "items: switch to this type (id or name)"}, "label": str}), "entry")},
@@ -669,6 +670,13 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 				return nil, err
 			}
 			e.ParentID = &id
+		}
+		if v, ok := a.str("goes_with"); ok && strings.TrimSpace(v) != "" {
+			id, err := s.resolve(a, "goes_with")
+			if err != nil {
+				return nil, err
+			}
+			e.GoesWith = &id
 		}
 		e.Code, _ = a.str("code")
 		e.Category, _ = a.str("category")

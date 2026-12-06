@@ -804,9 +804,26 @@ func TestAccessories(t *testing.T) {
 	if _, err := s.Attach(cable2.ID, printer.ID, "t"); err != nil {
 		t.Fatal(err)
 	}
+	// created right away as an accessory: it lands in the main item's place
+	pw, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "Power adapter", GoesWith: &printer.ID}}, "t")
+	if err != nil || pw.GoesWith == nil || !pw.Attached || pw.ParentID == nil || *pw.ParentID != room.ID {
+		t.Fatalf("create as accessory: %+v %v", pw, err)
+	}
+	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "x", GoesWith: &printer.ID, ParentID: &box.ID}}, "t"); err == nil {
+		t.Fatal("accessory created in another place than its main item")
+	}
+	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "y", GoesWith: &pw.ID}}, "t"); err == nil {
+		t.Fatal("accessory of an accessory created")
+	}
+	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindBox, Name: "z", GoesWith: &printer.ID}}, "t"); err == nil {
+		t.Fatal("box created as accessory")
+	}
 	// deleting the main item frees its accessories
 	if _, err := s.Delete(printer.ID, "t"); err != nil {
 		t.Fatal(err)
+	}
+	if c, _ := s.Get(pw.ID); c.GoesWith != nil || c.Attached {
+		t.Fatalf("power adapter after main deleted: %+v", c)
 	}
 	if c, _ := s.Get(cable2.ID); c.GoesWith != nil || c.Attached || *c.ParentID != room.ID {
 		t.Fatalf("after main deleted: %+v", c)

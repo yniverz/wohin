@@ -75,7 +75,9 @@ const T = {
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  accessories: ['Zubehör', 'Accessories'], addAccessory: ['+ Zubehör', '+ Accessory'], belongsTo: ['Gehört zu', 'Belongs to'], belongsToBtn: ['Gehört zu…', 'Belongs to…'],
+  newAccessory: ['+ Neues', '+ New'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
+  noMain: ['zu nichts', 'nothing'], whereMain: ['Dort, wo es dazugehört', 'Where the item it belongs to is'],
+  accessories: ['Zubehör', 'Accessories'], addAccessory: ['+ Vorhandenes', '+ Existing'], belongsTo: ['Gehört zu', 'Belongs to'], belongsToBtn: ['Gehört zu…', 'Belongs to…'],
   attachedNow: ['dabei', 'with it'], takenOut: ['herausgenommen', 'taken out'], elsewhere: ['woanders', 'elsewhere'], takeOut: ['Herausnehmen', 'Take out'],
   putBack: ['Zurücklegen', 'Put back'], detach: ['Lösen', 'Detach'], keepLink: ['Gehört weiterhin dazu', 'Still belongs to it'],
   stayHere: ['Hier lassen', 'Leave it here'], putElsewhere: ['Woanders hin…', 'Put elsewhere…'], withAccessories: ['mit Zubehör', 'with accessories'],
@@ -328,7 +330,7 @@ async function route() {
       case undefined: return await home();
       case 's': return await searchView(parts.slice(1).join('/'));
       case 'e': return await entryView(+parts[1]);
-      case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code'), type: params.get('type') });
+      case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code'), type: params.get('type'), goes: params.get('goes') });
       case 't': return await typeView(+parts[1]);
       case 'edit-type': return await typeEditView(+parts[1]);
       case 'types': return await typesView();
@@ -568,7 +570,8 @@ async function entryView(id) {
   if (e.kind === 'item' && !e.belongs_to) {
     const accs = e.accessories || [];
     const accHead = h('div', { class: 'panel-head' }, h('h3', { text: t('accessories') }), accs.length ? h('span', { class: 'meta', text: String(accs.length) }) : null,
-      h('span', { class: 'spacer' }), h('button', { class: 'small', text: t('addAccessory'), onclick: async () => {
+      h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/new/item?goes=' + e.id, text: t('newAccessory') }),
+      h('button', { class: 'small', text: t('addAccessory'), onclick: async () => {
         const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)]);
         if (a) attachTo(a.id, e.id);
       } }));
@@ -829,6 +832,12 @@ async function formView(o) {
     const p = await api('GET', '/api/entries/' + o.parent);
     parent = { id: p.id, label: pathText(p.path.concat([{ name: p.name }])) };
   }
+  // a new item can belong to another item right away: it then goes where that item is
+  let main = null; // {id, name, label}
+  if (!editing && e.kind === 'item' && o.goes) {
+    const m = await api('GET', '/api/entries/' + o.goes).catch(() => null);
+    if (m && m.kind === 'item' && !m.belongs_to) main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path) };
+  }
   const isLoc = e.kind === 'site' || e.kind === 'place' || e.kind === 'box';
   const f = {};
   const field = (labelText, input, extra) => {
@@ -985,7 +994,33 @@ async function formView(o) {
   } else {
     form.append(field(t('name'), f.name));
   }
-  if (!editing && e.kind !== 'site') {
+  if (!editing && isItem) {
+    const mainText = h('span', { class: 'p' });
+    const clear = h('button', { type: 'button', class: 'small ghost', text: '×', 'aria-label': t('detach') });
+    const whereField = h('div', { class: 'field' });
+    const showMain = () => {
+      mainText.textContent = main ? main.name : t('noMain');
+      mainText.classList.toggle('muted', !main);
+      clear.hidden = !main;
+      whereField.hidden = !!main;
+      mainWhere.hidden = !main;
+      mainWhere.textContent = main ? t('whereMain') + ': ' + main.label : '';
+    };
+    const mainWhere = h('p', { class: 'meta' });
+    clear.addEventListener('click', () => { main = null; showMain(); });
+    const pickMain = async () => {
+      const m = await pickItem(t('pickMain'), []);
+      if (!m) return;
+      if (m.goes_with) { toast(t('belongsTo') + ' ' + m.goes_with_name, true); return; }
+      main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path) };
+      showMain();
+    };
+    form.append(h('div', { class: 'field' }, h('label', { text: t('belongsOpt') }),
+      h('div', { class: 'parentbox' }, mainText, clear, h('button', { type: 'button', class: 'small', text: t('choose'), onclick: pickMain })), mainWhere));
+    whereField.append(h('label', { text: t('where') }), h('div', { class: 'parentbox' }, parentText, h('button', { type: 'button', class: 'small', text: t('choose'), onclick: choose })), sugBox);
+    form.append(whereField);
+    showMain();
+  } else if (!editing && e.kind !== 'site') {
     form.append(h('div', { class: 'field' }, h('label', { text: t('where') }), h('div', { class: 'parentbox' }, parentText, h('button', { type: 'button', class: 'small', text: t('choose'), onclick: choose })), sugBox));
   }
   if (editing && e.kind !== 'site') form.append(field(t('changeKind'), f.kind));
@@ -1057,8 +1092,9 @@ async function formView(o) {
         const x = await api('PATCH', '/api/entries/' + e.id, patch);
         id = x.id;
       } else {
-        if (e.kind !== 'site' && !parent) { toast(t('noParent'), true); return; }
-        const nb = Object.assign({ kind: e.kind, parent_id: parent ? parent.id : null }, body);
+        if (e.kind !== 'site' && !parent && !main) { toast(t('noParent'), true); return; }
+        const nb = Object.assign({ kind: e.kind, parent_id: main ? null : parent ? parent.id : null }, body);
+        if (main) nb.goes_with = main.id;
         if (!nb.code) delete nb.code;
         const x = await api('POST', '/api/entries', nb);
         id = x.id;
@@ -1066,7 +1102,7 @@ async function formView(o) {
       }
       vocab = null; standardsCache = null;
       toast(t('saved'));
-      if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}&t=${Date.now()}`; return; }
+      if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}${main ? '&goes=' + main.id : ''}&t=${Date.now()}`; return; }
       if (isItem && !editing && selType === null && o.backToType) { location.hash = '#/t/' + o.backToType; return; }
       location.hash = '#/e/' + id;
     } catch (err) { fail(err); }

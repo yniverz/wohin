@@ -32,7 +32,9 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   their own codes and history. Attached, the accessory sits where its main item sits, is listed under it and moves
   with it; taken out (or moved on its own) it lives elsewhere but still shows on the main item with its location; put
   it back, detach it for good, or attach a different one. Taking along, using or lending the main item includes its
-  attached accessories (switchable); ending that use or returning that loan ends theirs too. One level only.
+  attached accessories (switchable); ending that use or returning that loan ends theirs too. One level only. A new item can be
+  added as an accessory right away ("Belongs to" in the form, `goes_with` in MCP `add_entry`) – it lands where its
+  main item is.
 - **Search**: SQLite FTS5 with trigrams – `kabel` finds `Ladekabel`, `kabl` still finds it (typo tolerant), codes and
   extra codes match exactly.
 - **Codes and labels**: boxes get an automatic code (`W-0042`) or the one you wrote on them (`12`, `K3`). Existing

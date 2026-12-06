@@ -441,6 +441,30 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		return e, err
 	}
 	defer tx.Rollback()
+	// created as an accessory of another item: it goes where that item is (attached)
+	var main Entry
+	if e.GoesWith != nil {
+		if e.Kind != KindItem {
+			return e, userErr("only items can belong to items (a box holds things instead)")
+		}
+		if main, err = getEntry(tx, *e.GoesWith); errors.Is(err, ErrNotFound) {
+			return e, userErr("entry %d does not exist", *e.GoesWith)
+		} else if err != nil {
+			return e, err
+		}
+		if main.Kind != KindItem {
+			return e, userErr("%q is not an item – only items have accessories", main.Name)
+		}
+		if main.GoesWith != nil {
+			return e, userErr("%q itself belongs to %q – add it to that one instead", main.Name, describe(tx, *main.GoesWith))
+		}
+		if e.ParentID != nil && main.ParentID != nil && *e.ParentID != *main.ParentID {
+			return e, userErr("an accessory goes where its main item is (%s) – leave the place out", describe(tx, *main.ParentID))
+		}
+		e.ParentID, e.Attached = main.ParentID, true
+	} else {
+		e.Attached = false
+	}
 	if err := checkParent(tx, e.Kind, e.ParentID); err != nil {
 		return e, err
 	}
@@ -503,10 +527,10 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		}
 		e.TypeID, e.Label, e.Ports = nil, "", []Port{}
 	}
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label, goes_with, attached)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category,
-		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label)
+		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label, nullInt(e.GoesWith), boolInt(e.Attached))
 	if err != nil {
 		return e, err
 	}
@@ -518,8 +542,16 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 	if e.ParentID != nil {
 		detail = "in " + describe(tx, *e.ParentID)
 	}
+	if e.GoesWith != nil {
+		detail += " (belongs to " + describe(tx, *e.GoesWith) + ")"
+	}
 	if err := addEvent(tx, now, e.ID, e.Name, "created", detail, actor); err != nil {
 		return e, err
+	}
+	if e.GoesWith != nil {
+		if err := addEvent(tx, now, main.ID, main.Name, "accessory", "+ "+e.Name, actor); err != nil {
+			return e, err
+		}
 	}
 	// "in use" right away (same as StartUse afterwards), optionally for a project
 	if e.InUse {
