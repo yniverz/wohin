@@ -339,8 +339,12 @@ func TestAPITokens(t *testing.T) {
 	if !strings.Contains(body, "added") {
 		t.Fatal("second pi", body)
 	}
+	_, body = call(rw, `{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","type":"Raspberry Pi 5","parent":"2","in_use":true,"in_use_note":"print server"}}}`)
+	if !strings.Contains(body, `\"in_use\": true`) {
+		t.Fatal("add_entry in use", body)
+	}
 	_, body = call(ro, `{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"search_types","arguments":{"query":"board computer"}}}`)
-	if !strings.Contains(body, "Raspberry Pi 5") || !strings.Contains(body, `\"items\": 2`) {
+	if !strings.Contains(body, "Raspberry Pi 5") || !strings.Contains(body, `\"items\": 3`) {
 		t.Fatal("search_types", body)
 	}
 	_, body = call(ro, `{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"get_type","arguments":{"type":"Raspberry Pi 5"}}}`)

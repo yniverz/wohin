@@ -64,7 +64,7 @@ const T = {
   typeFields: ['Angaben zum neuen Typ (für alle Exemplare)', 'About the new type (shared by all its items)'], noInstances: ['Noch keine Exemplare.', 'No items yet.'],
   allTypes: ['Alle Typen', 'All types'], typeCount: ['Typen', 'types'],
   itemsP: ['Gegenstände', 'items'], boxesP: ['Kisten', 'boxes'], placesP: ['Orte', 'places'], withMe: ['bei mir', 'with me'],
-  more: ['Mehr…', 'More…'], viaItem: ['gefunden über Exemplar', 'found via item'],
+  more: ['Mehr…', 'More…'], inUseNow: ['Ist schon in Benutzung', 'Already in use'], viaItem: ['gefunden über Exemplar', 'found via item'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -695,6 +695,13 @@ async function formView(o) {
   f.description = h('textarea', { rows: '2' }); f.description.value = e.description || '';
   f.notes = h('textarea', { rows: '2' }); f.notes.value = e.notes || '';
   f.label = h('input', { value: e.label || '', autocomplete: 'off', maxlength: '80', placeholder: t('labelPh') });
+  // new items can be marked "in use" right away, with what for
+  f.inUse = h('input', { type: 'checkbox' });
+  f.useNote = h('input', { autocomplete: 'off', maxlength: '200', placeholder: t('inUseNote'), 'aria-label': t('inUseNote') });
+  const useBox = h('div', {}, h('label', { class: 'check' }, f.inUse, t('inUseNow')), f.useNote);
+  const syncUse = () => { f.useNote.hidden = !f.inUse.checked; };
+  f.inUse.addEventListener('change', () => { syncUse(); if (f.inUse.checked) f.useNote.focus(); });
+  syncUse();
   f.direct = h('input', { type: 'checkbox', checked: !!e.direct });
   f.kind = h('select', {}, ['place', 'box', 'item'].map((k) => h('option', { value: k, text: t(k), selected: k === e.kind })));
 
@@ -834,6 +841,7 @@ async function formView(o) {
   if (isLoc) form.append(field(t('description'), f.description));
   if (e.kind === 'box') form.append(h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)));
   if (isItem) form.append(h('div', { class: 'field' }, qtyBox));
+  if (isItem && !editing) form.append(h('div', { class: 'field' }, useBox));
   if (isItem) {
     typeSection.append(h('h3', { class: 'field', text: t('typeFields') }),
       h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)),
@@ -856,6 +864,7 @@ async function formView(o) {
     }
     if (isItem) {
       const item = { label: f.label.value, notes: f.notes.value, code: f.code.value.trim() };
+      if (!editing && f.inUse.checked) { item.in_use = true; item.in_use_note = f.useNote.value.trim(); }
       if (f.counted.checked) item.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
       const typed = f.name.value.trim();
       if (selType && selType.name.toLowerCase() === typed.toLowerCase()) {

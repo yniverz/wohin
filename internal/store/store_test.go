@@ -342,6 +342,20 @@ func TestInUseAndLoans(t *testing.T) {
 	if e, err := s.SetInUse(pi.ID, true, "home server", "t"); err != nil || !e.InUse || e.UseSince == 0 {
 		t.Fatal(e, err)
 	}
+	// in use right away, when the item is added
+	srv, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "NAS", ParentID: &room.ID, InUse: true, UseNote: "backups"}}, "t")
+	if err != nil || !srv.InUse || srv.UseNote != "backups" || srv.UseSince == 0 {
+		t.Fatalf("in use on create: %+v %v", srv, err)
+	}
+	if got, _ := s.Get(srv.ID); !got.InUse || got.UseNote != "backups" {
+		t.Fatalf("not stored: %+v", got)
+	}
+	if h, _ := s.History(srv.ID, 5); len(h) != 2 || h[0].Action != "in_use" {
+		t.Fatalf("history %+v", h)
+	}
+	if _, err := s.Create(NewEntry{Entry: Entry{Kind: KindBox, Name: "b", ParentID: &room.ID, InUse: true}}, "t"); err == nil {
+		t.Fatal("box in use on create")
+	}
 	if _, err := s.SetInUse(room.ID, true, "", "t"); err == nil {
 		t.Fatal("place set in use")
 	}

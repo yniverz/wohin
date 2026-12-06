@@ -92,6 +92,7 @@ body { overscroll-behavior: none; }
 .typecard { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--fill); display: flex; flex-direction: column; gap: 4px; }
 .morelist { display: flex; flex-direction: column; gap: 8px; }
 .morelist button { justify-content: flex-start; }
+.check + input { margin-top: 8px; }
 .small-text { font-size: 12.5px; }
 .label-sub { color: var(--muted); font-size: 14px; }
 .typefields { border-top: 1px solid var(--line); margin-top: 18px; }

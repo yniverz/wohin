@@ -110,8 +110,10 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"name": str, "category": str, "tags": map[string]any{"type": "array", "items": str}}, "name")},
 	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent: a place goes directly into a site, a box into a place or box, an item into a place or box. Items: give type (an existing type's id or name – reused – or a new name, then the shared fields describe the new type) and optionally label. Only after the user agreed to the place.",
 		"inputSchema": obj(withFields(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"site", "place", "box", "item"}}, "parent": ref,
-			"type":  map[string]any{"type": "string", "description": "items: type id or name (existing types are reused, new names create a type)"},
-			"label": map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""}}), "kind")},
+			"type":        map[string]any{"type": "string", "description": "items: type id or name (existing types are reused, new names create a type)"},
+			"label":       map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""},
+			"in_use":      map[string]any{"type": "boolean", "description": "items: mark it in use right away (installed/running somewhere), like set_in_use"},
+			"in_use_note": map[string]any{"type": "string", "description": "items, with in_use: what it is used for"}}), "kind")},
 	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). For items, name/category/tags/description/unit/properties/ports belong to the type and change for all its items; label, quantity, code, notes are the item's own; type switches the item to another (or a new) type. properties replaces all properties; code \"\" removes the code.",
 		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}},
 			"type": map[string]any{"type": "string", "description": "items: switch to this type (id or name)"}, "label": str}), "entry")},
@@ -554,6 +556,8 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		e.Kind, _ = a.str("kind")
 		e.Name, _ = a.str("name")
 		e.Label, _ = a.str("label")
+		e.InUse, _ = a["in_use"].(bool)
+		e.UseNote, _ = a.str("in_use_note")
 		if tv, ok := a.str("type"); ok && strings.TrimSpace(tv) != "" {
 			if tid, ok := s.typeRef(tv); ok {
 				e.TypeID = &tid
@@ -585,7 +589,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			return nil, err
 		}
 		p, _ := s.st.Path(created.ID)
-		return jsonResult(map[string]any{"added": created.ID, "name": created.Name, "code": created.Code, "location": pathText(p)}), nil
+		return jsonResult(map[string]any{"added": created.ID, "name": created.Name, "code": created.Code, "location": pathText(p), "in_use": created.InUse}), nil
 	case "update_entry":
 		id, err := s.resolve(a, "entry")
 		if err != nil {

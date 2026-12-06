@@ -475,12 +475,26 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		if len(e.Ports) > 0 {
 			return e, userErr("only items have ports")
 		}
+		if e.InUse {
+			return e, userErr("only items can be in use")
+		}
 		e.TypeID, e.Label, e.Ports = nil, "", []Port{}
 	}
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	// "in use" can be set right away (same as SetInUse afterwards)
+	var inUse, useSince any = 0, nil
+	e.UseNote = strings.TrimSpace(e.UseNote)
+	if !e.InUse {
+		e.UseNote = ""
+	} else {
+		if err := limitText("in-use note", e.UseNote, 200); err != nil {
+			return e, err
+		}
+		inUse, useSince, e.UseSince = 1, now, now
+	}
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label, in_use, in_use_note, in_use_since)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category,
-		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label)
+		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label, inUse, e.UseNote, useSince)
 	if err != nil {
 		return e, err
 	}
@@ -494,6 +508,15 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 	}
 	if err := addEvent(tx, now, e.ID, e.Name, "created", detail, actor); err != nil {
 		return e, err
+	}
+	if e.InUse {
+		d := "in use"
+		if e.UseNote != "" {
+			d += ": " + e.UseNote
+		}
+		if err := addEvent(tx, now, e.ID, e.Name, "in_use", d, actor); err != nil {
+			return e, err
+		}
 	}
 	return e, tx.Commit()
 }
