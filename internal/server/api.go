@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yniverz/wohin/internal/label"
 	"github.com/yniverz/wohin/internal/store"
@@ -62,6 +66,30 @@ func (s *Server) children(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		s.writeErr(w, &store.UserError{Msg: "could not read the request"})
+		return
+	}
+	// a double submit (same body, same user, moments apart) answers with the entry the first one made
+	sum := sha256.Sum256(append([]byte(actor(r)+"\x00"), raw...))
+	key := hex.EncodeToString(sum[:])
+	s.dupMu.Lock()
+	for k, c := range s.created {
+		if time.Since(c.at) > dupWindow {
+			delete(s.created, k)
+		}
+	}
+	prev, dup := s.created[key]
+	s.dupMu.Unlock()
+	if dup {
+		if e, err := s.st.Get(prev.id); err == nil {
+			w.Header().Set("X-Wohin-Duplicate", "1")
+			writeJSON(w, http.StatusOK, e)
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var n store.NewEntry
 	if err := decode(r, &n); err != nil {
 		s.writeErr(w, err)
@@ -74,6 +102,9 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, err)
 		return
 	}
+	s.dupMu.Lock()
+	s.created[key] = recentCreate{id: e.ID, at: time.Now()}
+	s.dupMu.Unlock()
 	writeJSON(w, http.StatusCreated, struct {
 		store.Entry
 		store.JoinReport

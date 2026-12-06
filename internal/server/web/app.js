@@ -130,13 +130,71 @@ function toast(msg, bad) {
   setTimeout(() => el.remove(), bad ? 6000 : 2500);
 }
 
+// ---------- busy buttons: a button whose click sends a request shows a spinner, and the other buttons of its dialog /
+// panel are disabled until it is done – nothing is sent twice. On an error they come back (the caller shows the
+// error); on success they stay off until the page changes (or, if it doesn't, a moment after the last request – a
+// follow-up request of the same action, like the photo uploads after a create, keeps them off).
+const clicks = []; // recent user gestures: { el, t }
+let busyBtn = null, busyCount = 0, busyHold = 0, busyLocked = [];
+function noteGesture(el) { clicks.unshift({ el, t: Date.now() }); clicks.length = Math.min(clicks.length, 4); }
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button, a.btn, .li.pick');
+  if (b) noteGesture(b);
+}, true);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter' || !ev.target.closest) return;
+  const box = ev.target.closest('dialog, .panel');
+  if (!box || !/^(INPUT|SELECT)$/.test(ev.target.tagName)) return;
+  if (busyBtn && box.contains(busyBtn)) { ev.preventDefault(); ev.stopPropagation(); return; } // already saving
+  const primary = box.querySelector('button.primary');
+  if (primary) noteGesture(primary);
+}, true);
+function actionButton() {
+  if (busyBtn && busyBtn.isConnected) return busyBtn;
+  const now = Date.now();
+  const c = clicks.find((x) => x.el.isConnected && now - x.t < 30000 && x.el.matches('button, a.btn'));
+  return c ? c.el : null;
+}
+function busyStart() {
+  const b = actionButton();
+  if (!b || b.matches('.icon-btn')) return () => {}; // +/− steps update in place and may be tapped quickly
+  clearTimeout(busyHold);
+  if (busyBtn !== b) {
+    busyRelease();
+    busyBtn = b;
+    const box = b.closest('dialog, .panel, .statusline, .accrow') || b.parentElement;
+    busyLocked = Array.from(box.querySelectorAll('button, a.btn, input, select, textarea, label.filepick')).filter((x) => !x.disabled && !x.classList.contains('is-off'));
+    for (const x of busyLocked) { if (x.matches('button, input, select, textarea')) x.disabled = true; else x.classList.add('is-off'); }
+    b.classList.add('is-busy');
+  }
+  busyCount++;
+  let done = false;
+  return (ok) => {
+    if (done) return;
+    done = true;
+    busyCount = Math.max(0, busyCount - 1);
+    if (busyCount) return;
+    if (!ok) { busyRelease(); return; }
+    busyHold = setTimeout(busyRelease, 700); // still here after a success (nothing navigated): usable again
+  };
+}
+function busyRelease() {
+  clearTimeout(busyHold);
+  for (const x of busyLocked) { x.disabled = false; x.classList.remove('is-off'); }
+  if (busyBtn) busyBtn.classList.remove('is-busy');
+  busyBtn = null; busyCount = 0; busyLocked = [];
+}
+
 async function api(method, path, body) {
   const opt = { method, headers: { 'X-Wohin': '1' } };
   if (body instanceof FormData) opt.body = body;
   else if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
-  const r = await fetch(path, opt);
+  const end = method === 'GET' ? () => {} : busyStart();
+  let r;
+  try { r = await fetch(path, opt); } catch (e) { end(false); throw e; }
   let data = null;
   try { data = await r.json(); } catch (_) { /* not JSON */ }
+  end(r.ok);
   if (!r.ok) throw new Error((data && data.error) || r.status + ' ' + r.statusText);
   return data;
 }
@@ -429,6 +487,7 @@ function cancelForm() {
 // ---------- router
 let current = '';
 async function route() {
+  busyRelease();
   const hash = location.hash.replace(/^#/, '') || '/';
   current = hash;
   const [path, qs] = hash.split('?');
@@ -755,7 +814,9 @@ function uploadPhotos(id, files, grid) {
     const bar = h('i');
     const tile = h('div', { class: 'uploading' }, h('img', { src: url, alt: '' }), h('span', { class: 'up-label', text: t('uploading') }), h('div', { class: 'up-bar' }, bar));
     if (grid) { grid.append(tile); if (grid._panel) grid._panel.hidden = false; }
-    jobs.push(new Promise((resolve) => {
+    const end = busyStart();
+    jobs.push(new Promise((resolve0) => {
+      const resolve = () => { end(true); resolve0(); };
       const fd = new FormData();
       fd.append('photo', f);
       const xhr = new XMLHttpRequest();

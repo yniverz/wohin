@@ -168,3 +168,13 @@ dialog[open] .dialog-body { max-height: calc(min(94vh, 94dvh) - 58px); }
   .list .accrow .li { flex-basis: 100%; }
   .list .accrow .accbtns { padding: 0 14px 10px 54px; }
 }
+
+/* a button whose request is on its way: spinner instead of the label, the rest of its panel/dialog disabled */
+.is-busy { position: relative; color: transparent !important; pointer-events: none; transition: none; }
+.is-busy > * { visibility: hidden; }
+.is-busy::after { content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid currentColor; border-color: var(--muted) var(--muted) var(--muted) transparent; animation: spin .7s linear infinite; }
+.primary.is-busy::after { border-color: var(--primary-text, #000) var(--primary-text, #000) var(--primary-text, #000) transparent; }
+button.is-busy:disabled { opacity: 1; }
+a.btn.is-off, label.filepick.is-off { opacity: .4; pointer-events: none; }
+@keyframes spin { to { transform: rotate(360deg); } }

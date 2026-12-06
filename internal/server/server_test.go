@@ -485,6 +485,15 @@ func TestAccessoryAPI(t *testing.T) {
 	if c, b := post("/api/entries/5/take-out", `{}`); c != 400 || !strings.Contains(b, "needs a new place") {
 		t.Fatal("take out without place", c, b)
 	}
+	// a double submit of the same create returns the first entry instead of making a second one
+	_, b1 := do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"Twice","parent_id":2}`})
+	r2, b2 := do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"Twice","parent_id":2}`})
+	var e1, e2 store.Entry
+	_ = json.Unmarshal([]byte(b1), &e1)
+	_ = json.Unmarshal([]byte(b2), &e2)
+	if e1.ID == 0 || e1.ID != e2.ID || r2.Header.Get("X-Wohin-Duplicate") != "1" {
+		t.Fatal("double submit created twice", b1, b2)
+	}
 	// regression guard for the UI: a dialog's close listener must ignore the close event of the dialog shown before
 	// (opening a picker from the "More…" menu once ended the picker before anything was picked)
 	_, js := do(t, ts, req{path: "/static/app.js", user: me})
@@ -494,6 +503,10 @@ func TestAccessoryAPI(t *testing.T) {
 	// port standards get wohin's own suggestions (used ones first), not the browser's datalist (poor on phones)
 	if strings.Contains(js, "list: 'std") || strings.Count(js, "stdField(") < 4 {
 		t.Fatal("port standard inputs must use stdField")
+	}
+	// requests from buttons show a busy state and lock their panel/dialog
+	if !strings.Contains(js, "function busyStart(") || !strings.Contains(js, "busyStart()") {
+		t.Fatal("app.js must mark buttons busy while their request runs")
 	}
 	// history: forms and deleted pages leave through leaveTo (back or replace), never by pushing a new entry
 	if !strings.Contains(js, "function leaveTo(") || strings.Contains(js, "location.hash = '#/e/' + id") || strings.Contains(js, "location.hash = '#/types'") {

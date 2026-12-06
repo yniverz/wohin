@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yniverz/wohin/internal/store"
@@ -41,7 +42,19 @@ type Server struct {
 	cfg Config
 	st  *store.Store
 	log *slog.Logger
+
+	dupMu   sync.Mutex
+	created map[string]recentCreate // same create request from the same user moments ago → the entry it made
 }
+
+// recentCreate remembers a create for the duplicate guard.
+type recentCreate struct {
+	id int64
+	at time.Time
+}
+
+// dupWindow: an identical create from the same user within this time is a double submit, not a second thing.
+const dupWindow = 4 * time.Second
 
 // New creates the server.
 func New(cfg Config, st *store.Store, log *slog.Logger) *Server {
@@ -49,7 +62,7 @@ func New(cfg Config, st *store.Store, log *slog.Logger) *Server {
 		cfg.Title = "wohin"
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
-	return &Server{cfg: cfg, st: st, log: log}
+	return &Server{cfg: cfg, st: st, log: log, created: map[string]recentCreate{}}
 }
 
 type userKey struct{}
