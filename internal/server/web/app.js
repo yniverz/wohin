@@ -1260,6 +1260,7 @@ async function formView(o) {
     }
     return body;
   };
+  let placeOfNew = null; // where the entry just saved landed (an accessory: its main item's place)
   const save = async (again) => {
     const body = collect();
     if (!body.name.trim()) { f.name.focus(); return; }
@@ -1286,11 +1287,13 @@ async function formView(o) {
         if (!nb.code) delete nb.code;
         const x = await api('POST', '/api/entries', nb);
         id = x.id;
+        placeOfNew = x.parent_id;
         if (pending.length) await uploadPhotos(id, pending, null);
       }
       vocab = null; standardsCache = null;
       toast(t('saved'));
-      if (again) { location.replace(`#/new/${e.kind}?parent=${parent ? parent.id : ''}${main ? '&goes=' + main.id : ''}&t=${Date.now()}`); return; }
+      // the next one starts in the same place, "Gehört zu" empty again (+ Neues on a main item still prefills it)
+      if (again) { location.replace(`#/new/${e.kind}?parent=${placeOfNew || (parent ? parent.id : '')}&t=${Date.now()}`); return; }
       if (isItem && !editing && selType === null && o.backToType) { leaveTo('#/t/' + o.backToType); return; }
       leaveTo('#/e/' + id);
     } catch (err) { fail(err); }
