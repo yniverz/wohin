@@ -491,6 +491,10 @@ func TestAccessoryAPI(t *testing.T) {
 	if strings.Contains(js, "list: 'std") || strings.Count(js, "stdField(") < 4 {
 		t.Fatal("port standard inputs must use stdField")
 	}
+	// history: forms and deleted pages leave through leaveTo (back or replace), never by pushing a new entry
+	if !strings.Contains(js, "function leaveTo(") || strings.Contains(js, "location.hash = '#/e/' + id") || strings.Contains(js, "location.hash = '#/types'") {
+		t.Fatal("app.js must leave forms / deleted pages with leaveTo")
+	}
 	// the suggestions come from /api/standards with use counts and aliases
 	_, sj := do(t, ts, req{path: "/api/standards", user: me})
 	if !strings.Contains(sj, `"uses":`) || !strings.Contains(sj, `"aliases":`) {

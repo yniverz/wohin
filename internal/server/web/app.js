@@ -394,6 +394,35 @@ function updateNav() {
   $('nav-labels').textContent = t('labels') + (n ? ' (' + n + ')' : '');
 }
 
+// ---------- history: forms and other passing pages don't stay in the back stack
+// prevHash = the page the last navigation came from; formOrigin = the page a form was opened from (kept while one form
+// replaces another, as "save & add another" does). Leaving a form or a deleted page: back when the target is where we
+// came from, otherwise the target replaces the current entry – so swipe-back after saving goes to the list / parent /
+// search results, never into the form again.
+let prevHash = '', formOrigin = '', pendingReplace = null, nextPrev = null;
+const isForm = (x) => /^#\/(new|edit|edit-type)\//.test(x || '');
+const isTransient = (x) => /^#\/code\//.test(x || ''); // the "unknown code" page resolves itself once the code exists
+function onHashChange(ev) {
+  if (pendingReplace) { const to = pendingReplace; pendingReplace = null; nextPrev = ''; location.replace(to); return; }
+  const old = ev && ev.oldURL ? (new URL(ev.oldURL).hash || '#/') : '';
+  // after a replace or a back of ours the page we came from is not the one that was shown before
+  prevHash = nextPrev !== null ? nextPrev : old;
+  nextPrev = null;
+  if (isForm(location.hash) && !isForm(old)) formOrigin = old;
+  route();
+}
+function leaveTo(target) {
+  const inForm = isForm(location.hash);
+  const origin = inForm ? formOrigin : prevHash;
+  if (origin && origin === target) { nextPrev = ''; history.back(); return; }
+  if (origin && isTransient(origin)) { pendingReplace = target; history.back(); return; }
+  nextPrev = inForm ? formOrigin : prevHash; // the replaced entry's predecessor stays the page before it
+  location.replace(target);
+}
+function cancelForm() {
+  if (formOrigin) { nextPrev = ''; history.back(); } else location.replace('#/');
+}
+
 // ---------- router
 let current = '';
 async function route() {
@@ -423,7 +452,7 @@ async function route() {
       case 'labels': return await labelsView();
       case 'connect': return await connectView(params);
       case 'settings': return await settingsView();
-      default: location.hash = '#/';
+      default: location.replace('#/');
     }
   } catch (e) {
     view().replaceChildren(col(h('p', { class: 'empty', 'data-bg': true, text: e.message })));
@@ -742,7 +771,7 @@ async function delEntry(e) {
   try {
     await api('DELETE', '/api/entries/' + e.id);
     toast(t('deleted'));
-    location.hash = e.parent_id ? '#/e/' + e.parent_id : '#/';
+    leaveTo(e.parent_id ? '#/e/' + e.parent_id : '#/');
   } catch (err) { fail(err); }
 }
 
@@ -898,7 +927,7 @@ async function codeView(code) {
           const e = await api('GET', '/api/entries/' + to.id);
           if (!e.code) await api('PATCH', '/api/entries/' + to.id, { code });
           else await api('POST', `/api/entries/${to.id}/aliases`, { code });
-          location.hash = '#/e/' + to.id;
+          location.replace('#/e/' + to.id); // the unknown-code page has done its job
         } catch (err) { fail(err); }
       } })));
   render(panel(t('unknownCode'), body));
@@ -1261,13 +1290,13 @@ async function formView(o) {
       }
       vocab = null; standardsCache = null;
       toast(t('saved'));
-      if (again) { location.hash = `#/new/${e.kind}?parent=${parent ? parent.id : ''}${main ? '&goes=' + main.id : ''}&t=${Date.now()}`; return; }
-      if (isItem && !editing && selType === null && o.backToType) { location.hash = '#/t/' + o.backToType; return; }
-      location.hash = '#/e/' + id;
+      if (again) { location.replace(`#/new/${e.kind}?parent=${parent ? parent.id : ''}${main ? '&goes=' + main.id : ''}&t=${Date.now()}`); return; }
+      if (isItem && !editing && selType === null && o.backToType) { leaveTo('#/t/' + o.backToType); return; }
+      leaveTo('#/e/' + id);
     } catch (err) { fail(err); }
   };
   const foot = h('div', { class: 'panel-foot' },
-    h('button', { class: 'ghost', text: t('cancel'), onclick: () => history.back() }),
+    h('button', { class: 'ghost', text: t('cancel'), onclick: cancelForm }),
     !editing && e.kind !== 'site' ? h('button', { text: t('saveMore'), onclick: () => save(true) }) : null,
     h('button', { class: 'primary', text: t('save'), onclick: () => save(false) }));
   const head = h('div', { class: 'panel-head' }, h('h3', { text: (editing ? t('editOf') + e.name : t('newOf') + t(e.kind)) }));
@@ -1320,7 +1349,7 @@ async function typeView(id) {
     h('span', { class: 'spacer' }),
     !x.instances ? h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
       if (!confirm(t('confirmDel') + '\n' + x.name)) return;
-      try { await api('DELETE', '/api/types/' + id); location.hash = '#/types'; } catch (err) { fail(err); }
+      try { await api('DELETE', '/api/types/' + id); leaveTo('#/types'); } catch (err) { fail(err); }
     } }) : null));
   const list = h('div', { class: 'list' }, x.items.map((it) => entryRow(it, { showPath: true })));
   if (!x.items.length) list.append(h('div', { class: 'empty-li', text: t('noInstances') }));
@@ -1360,11 +1389,11 @@ async function typeEditView(id) {
     try {
       await api('PATCH', '/api/types/' + id, { name: name.value, category: category.value, tags: tags.value.split(',').map((v) => v.trim()).filter(Boolean),
         unit: unit.value, description: desc.value, ports: pe.value(), props: pr.value() });
-      vocab = null; standardsCache = null; toast(t('saved')); location.hash = '#/t/' + id;
+      vocab = null; standardsCache = null; toast(t('saved')); leaveTo('#/t/' + id);
     } catch (err) { fail(err); }
   };
   render(h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h3', { text: t('editType') + ': ' + x.name })), form,
-    h('div', { class: 'panel-foot' }, h('button', { class: 'ghost', text: t('cancel'), onclick: () => history.back() }), h('button', { class: 'primary', text: t('save'), onclick: save }))));
+    h('div', { class: 'panel-foot' }, h('button', { class: 'ghost', text: t('cancel'), onclick: cancelForm }), h('button', { class: 'primary', text: t('save'), onclick: save }))));
 }
 
 // reusable editors for ports and properties
@@ -1508,7 +1537,7 @@ async function projectView(id) {
     h('span', { class: 'spacer' }),
     !p.builtin && !p.open && !p.past ? h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
       if (!confirm(t('confirmDel'))) return;
-      try { await api('DELETE', '/api/projects/' + id); location.hash = '#/projects'; } catch (err) { fail(err); }
+      try { await api('DELETE', '/api/projects/' + id); leaveTo('#/projects'); } catch (err) { fail(err); }
     } }) : null));
   const useRow = (u, open) => {
     const row = entryRow(u.entry, { showPath: true });
@@ -1669,7 +1698,17 @@ function start() {
   document.documentElement.lang = DE ? 'de' : 'en';
   updateNav();
   setupSearch();
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', onHashChange);
+  // opening a search result: the results get their own history entry first, so back returns to them
+  $('searchview').addEventListener('click', (ev) => {
+    const a = ev.target.closest('a[href^="#/"]');
+    const q = $('q').value.trim();
+    if (!a || !q || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    const to = a.getAttribute('href');
+    history.pushState(null, '', '#/s/' + encodeURIComponent(q));
+    location.hash = to;
+  });
   route();
 }
 start();
