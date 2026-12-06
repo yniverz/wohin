@@ -91,6 +91,17 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .porttag { text-decoration: none; }
 .porttag:hover { color: var(--text); border-color: var(--line-hi); }
 .typepick { position: relative; }
+.stdpick { position: relative; min-width: 0; }
+.stdpick > input { width: 100%; }
+.stdopts { max-height: 280px; right: auto; min-width: 100%; width: max-content; max-width: min(360px, calc(100vw - 40px)); }
+@media (max-width: 520px) {
+  /* phone: the standard gets the whole first line of a port row, side / count / remove go below */
+  .portrow:not(.two-col) { grid-template-columns: minmax(0, 1fr) 70px auto; }
+  .portrow:not(.two-col) > .stdpick { grid-column: 1 / -1; }
+}
+.stdopts .li.sel { background: var(--fill-hi); }
+.panel.overflow-ok, .panel.overflow-ok > .panel-body { overflow: visible; }   /* suggestion lists may reach past the panel */
+.panel.overflow-ok { position: relative; z-index: 2; }
 .typeopts { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin-top: 4px; max-height: 320px; overflow-y: auto;
   background: var(--card-solid); border: 1px solid var(--line-hi); border-radius: var(--r); box-shadow: var(--shadow-sm); }
 .typeopts .li { padding: 8px 12px; }

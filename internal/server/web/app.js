@@ -43,7 +43,8 @@ const T = {
   expNever: ['läuft nie ab', 'never expires'], expDays: ['Tage', 'days'], createTok: ['Token erstellen', 'Create token'],
   tokOnce: ['Nur jetzt sichtbar – kopiere ihn jetzt. wohin speichert nur einen Hash.', 'Shown only now – copy it. wohin stores only a hash.'],
   expires: ['läuft ab', 'expires'], never: ['nie', 'never'], created: ['erstellt', 'created'],
-  ports: ['Anschlüsse', 'Ports'], addPort: ['Anschluss hinzufügen', 'Add port'], standard: ['Standard, z. B. USB-C, AA, E27', 'Standard, e.g. USB-C, AA, E27'],
+  ports: ['Anschlüsse', 'Ports'], addPort: ['Anschluss hinzufügen', 'Add port'], standard: ['Standard, z. B. USB-C, AA, E27', 'Standard, e.g. USB-C, AA, E27'], alsoCalled: ['auch', 'also'],
+  usedTimes: ['%n× verwendet', 'used %n×'], notUsedYet: ['noch nicht verwendet', 'not used yet'],
   plug: ['Stecker', 'plug'], socket: ['Buchse', 'socket'], neutral: ['neutral', 'neutral'], count: ['Anzahl', 'Count'],
   portsHint: ['Stecker = steckt in etwas (auch Batterie, Bit, Außengewinde) · Buchse = nimmt etwas auf (Batteriefach, Schraubenkopf, Innengewinde) · neutral = zwittrig', 'plug = goes into something (also a battery, bit, external thread) · socket = takes something (battery compartment, screw head, internal thread) · neutral = genderless'],
   whatFits: ['Was passt?', 'What fits?'], fitsNone: ['Nichts im Bestand.', 'Nothing in the inventory.'], connect: ['Verbinden', 'Connect'],
@@ -910,7 +911,59 @@ let standardsCache = null;
 async function getStandards() { if (!standardsCache) standardsCache = await api('GET', '/api/standards'); return standardsCache; }
 const sideText = (side) => t(side);
 function portLabel(p) { return p.standard + ' · ' + sideText(p.side) + (p.count > 1 ? ' ×' + p.count : '') + (p.label ? ' (' + p.label + ')' : ''); }
-function standardsList(id, stds) { return h('datalist', { id }, stds.map((x) => h('option', { value: x.name, label: x.family || null }))); }
+// the comparison form of a standard's name, like the server's ("USB-C", "usb c" and "USBC" are the same)
+const normStd = (v) => String(v || '').toLowerCase().replace(/×/g, 'x').replace(/[^\p{L}\p{N}]/gu, '');
+
+// stdField wraps a standard input with suggestions from the standards: the ones already used in the inventory first
+// (most used first), then known ones not used yet; matches name, aliases and family as you type. Free text stays
+// allowed. onPick(standard) runs when a suggestion is taken.
+function stdField(input, stds, onPick) {
+  input.removeAttribute('list');
+  const box = h('div', { class: 'typeopts list stdopts', role: 'listbox' });
+  box.hidden = true;
+  let items = [], active = -1;
+  const pick = (x) => { input.value = x.name; box.hidden = true; if (onPick) onPick(x); input.dispatchEvent(new Event('change')); };
+  const mark = () => Array.from(box.children).forEach((c, i) => c.classList.toggle('sel', i === active));
+  const draw = () => {
+    const q = normStd(input.value);
+    const found = [];
+    for (const x of stds) {
+      let rank = -1, via = '';
+      for (const n of [x.name, ...(x.aliases || [])]) {
+        const nn = normStd(n);
+        const r = !q ? 1 : nn === q ? 3 : nn.startsWith(q) ? 2 : nn.includes(q) ? 1 : -1;
+        if (r > rank) { rank = r; via = n === x.name ? '' : n; }
+      }
+      if (rank < 0 && q && normStd(x.family).includes(q)) rank = 0;
+      if (rank < 0 || (!q && !x.uses)) continue; // an empty field shows only what is in use
+      found.push({ x, rank, via });
+    }
+    found.sort((a, b) => (b.x.uses > 0) - (a.x.uses > 0) || b.rank - a.rank || b.x.uses - a.x.uses || a.x.name.localeCompare(b.x.name));
+    items = found.slice(0, 8);
+    active = -1;
+    // nothing to suggest when the field already holds exactly the one match
+    if (!items.length || (items.length === 1 && items[0].x.name === input.value.trim())) { box.hidden = true; return; }
+    box.replaceChildren(...items.map(({ x, via }) => h('div', { class: 'li pick', role: 'option', onmousedown: (ev) => { ev.preventDefault(); pick(x); } },
+      h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }),
+        h('span', { class: 'sub', text: [via ? t('alsoCalled') + ' ' + via : '', x.family, x.uses ? t('usedTimes').replace('%n', x.uses) : t('notUsedYet')].filter(Boolean).join(' · ') })))));
+    box.hidden = false;
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('focus', draw);
+  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 150));
+  input.addEventListener('keydown', (ev) => {
+    if (box.hidden) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      active = (active + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      mark();
+    } else if (ev.key === 'Enter' && active >= 0) {
+      ev.preventDefault(); ev.stopPropagation(); pick(items[active].x);
+    } else if (ev.key === 'Escape') { ev.stopPropagation(); box.hidden = true; }
+  });
+  return h('div', { class: 'stdpick' }, input, box);
+}
+
 function sideSelect(value) {
   return h('select', { 'aria-label': 'side' }, ['plug', 'socket', 'neutral'].map((k) => h('option', { value: k, text: sideText(k), selected: k === value })));
 }
@@ -984,7 +1037,7 @@ async function formView(o) {
   const ports = h('div', { class: 'portrows' });
   const addPort = (p) => {
     p = p || { standard: '', side: 'plug', count: 1 };
-    const std = h('input', { value: p.standard, list: 'stdl', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
+    const std = h('input', { value: p.standard, placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
     const side = sideSelect(p.side);
     const count = h('input', { type: 'number', min: '1', max: '999', value: p.count || 1, 'aria-label': t('count'), inputmode: 'numeric' });
     std.addEventListener('change', () => {
@@ -992,7 +1045,7 @@ async function formView(o) {
       const hit = stds.find((x) => x.name.toLowerCase() === v || (x.aliases || []).some((a) => a.toLowerCase() === v));
       if (hit) { std.value = hit.name; if (hit.neutral) side.value = 'neutral'; }
     });
-    const row = h('div', { class: 'portrow' }, std, side, count,
+    const row = h('div', { class: 'portrow' }, stdField(std, stds, (x) => { if (x.neutral) side.value = 'neutral'; }), side, count,
       h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
     ports.append(row);
     return std;
@@ -1135,7 +1188,7 @@ async function formView(o) {
       h('div', { class: 'two' }, field(t('category'), f.category, catList), field(t('tags'), f.tags, tagList)),
       field(t('unit'), f.unit),
       field(t('descItem'), f.description),
-      h('div', { class: 'field' }, h('label', { text: t('ports') }), standardsList('stdl', stds), ports,
+      h('div', { class: 'field' }, h('label', { text: t('ports') }), ports,
         h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => addPort().focus() }), h('p', { class: 'meta', text: t('portsHint') })),
       h('div', { class: 'field' }, h('label', { text: t('props') }), props, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addProp'), onclick: () => addProp() })));
     form.append(typeSection);
@@ -1319,7 +1372,7 @@ function portsEditor(stds, initial) {
   const rows = h('div', { class: 'portrows' });
   const add = (p) => {
     p = p || { standard: '', side: 'plug', count: 1 };
-    const std = h('input', { value: p.standard, list: 'stdx', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
+    const std = h('input', { value: p.standard, placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('standard') });
     const side = sideSelect(p.side);
     const count = h('input', { type: 'number', min: '1', max: '999', value: p.count || 1, 'aria-label': t('count'), inputmode: 'numeric' });
     std.addEventListener('change', () => {
@@ -1327,12 +1380,12 @@ function portsEditor(stds, initial) {
       const hit = stds.find((y) => y.name.toLowerCase() === v || (y.aliases || []).some((a) => a.toLowerCase() === v));
       if (hit) { std.value = hit.name; if (hit.neutral) side.value = 'neutral'; }
     });
-    const row = h('div', { class: 'portrow' }, std, side, count, h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
+    const row = h('div', { class: 'portrow' }, stdField(std, stds, (x) => { if (x.neutral) side.value = 'neutral'; }), side, count, h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('remove'), text: '×', onclick: () => row.remove() }));
     rows.append(row);
     return std;
   };
   (initial || []).forEach((p) => add(p));
-  const el = h('div', {}, standardsList('stdx', stds), rows, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => add().focus() }), h('p', { class: 'meta', text: t('portsHint') }));
+  const el = h('div', {}, rows, h('button', { type: 'button', class: 'small ghost', text: '+ ' + t('addPort'), onclick: () => add().focus() }), h('p', { class: 'meta', text: t('portsHint') }));
   const value = () => Array.from(rows.children).map((r) => {
     const [std, cnt] = r.querySelectorAll('input');
     return { standard: std.value.trim(), side: r.querySelector('select').value, count: Math.max(1, parseInt(cnt.value || '1', 10)) };
@@ -1522,9 +1575,9 @@ async function fitsDialog(e) {
 
 async function connectView(params) {
   const [stds, sites] = await Promise.all([getStandards(), api('GET', '/api/entries')]);
-  const fs = h('input', { value: params.get('fs') || '', list: 'stdc', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('from') });
+  const fs = h('input', { value: params.get('fs') || '', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('from') });
   const fd = sideSelect(params.get('fd') || 'socket');
-  const tsI = h('input', { value: params.get('ts') || '', list: 'stdc', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('to') });
+  const tsI = h('input', { value: params.get('ts') || '', placeholder: t('standard'), autocomplete: 'off', 'aria-label': t('to') });
   const td = sideSelect(params.get('td') || 'socket');
   const site = h('select', { 'aria-label': t('preferSite') }, h('option', { value: '', text: t('anySite') }), sites.map((x) => h('option', { value: x.id, text: x.name })));
   const lastSite = localStorage.getItem('wohin.site');
@@ -1551,13 +1604,13 @@ async function connectView(params) {
       });
     } catch (err) { results.replaceChildren(h('p', { class: 'muted', text: err.message })); }
   };
-  const form = h('div', { class: 'panel-body form' }, h('p', { class: 'muted', text: t('connectHint') }), standardsList('stdc', stds),
-    h('div', { class: 'field' }, h('label', { text: t('from') }), h('div', { class: 'portrow two-col' }, fs, fd)),
-    h('div', { class: 'field' }, h('label', { text: t('to') }), h('div', { class: 'portrow two-col' }, tsI, td)),
+  const form = h('div', { class: 'panel-body form' }, h('p', { class: 'muted', text: t('connectHint') }),
+    h('div', { class: 'field' }, h('label', { text: t('from') }), h('div', { class: 'portrow two-col' }, stdField(fs, stds), fd)),
+    h('div', { class: 'field' }, h('label', { text: t('to') }), h('div', { class: 'portrow two-col' }, stdField(tsI, stds), td)),
     h('div', { class: 'field' }, h('label', { text: t('preferSite') }), site));
   const foot = h('div', { class: 'panel-foot' }, h('button', { class: 'primary', text: t('find'), onclick: run }));
   form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); run(); } });
-  render(h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h3', { text: t('connect') })), form, foot), panel(t('resultsTitle'), results));
+  render(h('section', { class: 'panel overflow-ok' }, h('div', { class: 'panel-head' }, h('h3', { text: t('connect') })), form, foot), panel(t('resultsTitle'), results));
   if (fs.value && tsI.value) run();
 }
 

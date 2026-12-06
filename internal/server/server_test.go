@@ -487,4 +487,13 @@ func TestAccessoryAPI(t *testing.T) {
 	if strings.Count(js, "addEventListener('close'") != 1 || !strings.Contains(js, "function onDialogClosed") {
 		t.Fatal("app.js must use onDialogClosed for close listeners")
 	}
+	// port standards get wohin's own suggestions (used ones first), not the browser's datalist (poor on phones)
+	if strings.Contains(js, "list: 'std") || strings.Count(js, "stdField(") < 4 {
+		t.Fatal("port standard inputs must use stdField")
+	}
+	// the suggestions come from /api/standards with use counts and aliases
+	_, sj := do(t, ts, req{path: "/api/standards", user: me})
+	if !strings.Contains(sj, `"uses":`) || !strings.Contains(sj, `"aliases":`) {
+		t.Fatal("standards for suggestions", sj[:200])
+	}
 }
