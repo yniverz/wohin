@@ -420,10 +420,10 @@ func addEvent(q queryer, at int64, id int64, name, action, detail, actor string)
 // (boxes get one by default).
 type NewEntry struct {
 	Entry
-	AutoCode     *bool  `json:"auto_code"`
-	UseProjectID *int64 `json:"in_use_project_id"` // with in_use: the project (id) …
-	UseProject   string `json:"in_use_project"`    // … or its name (new names create one; "me" = the built-in one)
-	JoinOpts            // with goes_with: join the main item's use / loan (default yes)
+	AutoCode     *bool       `json:"auto_code"`
+	UseProjectID *int64      `json:"in_use_project_id"` // with in_use: the project (id) …
+	UseProject   string      `json:"in_use_project"`    // … or its name (new names create one; "me" = the built-in one)
+	JoinOpts                 // with goes_with: join the main item's use / loan (default yes)
 	Report       *JoinReport `json:"-"` // optional: filled with what the new accessory joined
 }
 
