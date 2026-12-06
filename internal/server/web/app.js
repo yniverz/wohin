@@ -75,7 +75,7 @@ const T = {
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  newAccessory: ['+ Neues', '+ New'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
+  newAccessory: ['+ Neues', '+ New'], isAccessory: ['„%s“ gehört selbst zu „%m“ – wähle das Gerät, zu dem es gehört.', '"%s" itself belongs to "%m" – pick that one instead.'], belongsOpt: ['Gehört zu (optional) – z. B. das Gerät zu einem Kabel', 'Belongs to (optional) – e.g. the device of a cable'],
   noMain: ['zu nichts', 'nothing'], whereMain: ['Dort, wo es dazugehört', 'Where the item it belongs to is'],
   accessories: ['Zubehör', 'Accessories'], addAccessory: ['+ Vorhandenes', '+ Existing'], belongsTo: ['Gehört zu', 'Belongs to'], belongsToBtn: ['Gehört zu…', 'Belongs to…'],
   attachedNow: ['dabei', 'with it'], takenOut: ['herausgenommen', 'taken out'], elsewhere: ['woanders', 'elsewhere'], takeOut: ['Herausnehmen', 'Take out'],
@@ -233,10 +233,28 @@ function accessoryCheck(e) {
 }
 
 // pick an item by searching (for accessories)
-function pickItem(title, exclude) {
+// onPick (optional, async) does the work while the dialog is still open: if it throws, the reason shows in the
+// dialog and the user can pick another item.
+function pickItem(title, exclude, onPick) {
   return new Promise((resolve) => {
     const q = h('input', { type: 'search', placeholder: t('searchItems'), autocomplete: 'off', enterkeyhint: 'search' });
     const list = h('div', { class: 'list' });
+    const err = h('div', { class: 'note err', role: 'alert' });
+    err.hidden = true;
+    let busy = false;
+    const choose = async (y) => {
+      if (busy) return;
+      busy = true;
+      err.hidden = true;
+      try {
+        if (onPick) await onPick(y);
+        closeDialog();
+        resolve(y);
+      } catch (e) {
+        err.textContent = e.message || String(e);
+        err.hidden = false;
+      } finally { busy = false; }
+    };
     let seq = 0, timer = 0;
     const draw = async () => {
       const my = ++seq;
@@ -244,12 +262,12 @@ function pickItem(title, exclude) {
       if (!text) { list.replaceChildren(h('div', { class: 'empty-li', text: t('searchItems') })); return; }
       const hits = await api('GET', '/api/search?kind=item&limit=30&q=' + encodeURIComponent(text)).catch(() => []);
       if (my !== seq) return;
-      list.replaceChildren(...hits.filter((x) => !exclude.includes(x.id)).map((x) => entryRow(x, { showPath: true, pick: (y) => { closeDialog(); resolve(y); } })));
+      list.replaceChildren(...hits.filter((x) => !exclude.includes(x.id)).map((x) => entryRow(x, { showPath: true, pick: choose })));
       if (!list.children.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
     };
     q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(draw, 200); });
-    const d = openDialog(title, h('div', {}, q, h('div', { class: 'field' }, list)));
-    d.addEventListener('close', () => resolve(null), { once: true });
+    openDialog(title, h('div', {}, q, err, h('div', { class: 'field' }, list)));
+    onDialogClosed(() => resolve(null));
     draw();
     setTimeout(() => q.focus(), 50);
   });
@@ -299,6 +317,13 @@ function openDialog(title, body) {
   return d;
 }
 function closeDialog() { const d = $('dlg'); if (d.open) d.close(); }
+// onDialogClosed runs fn once when the dialog is really closed. Closing one dialog and opening the next in the same
+// click queues the first one's close event; it arrives while the next dialog is already open and must not end it.
+function onDialogClosed(fn) {
+  const d = $('dlg');
+  const l = () => { if (d.open) return; d.removeEventListener('close', l); fn(); };
+  d.addEventListener('close', l);
+}
 
 // ---------- label list (localStorage)
 const queue = {
@@ -532,8 +557,8 @@ async function entryView(id) {
   more.push([t('addAlias'), () => aliasDialog(e)]);
   if (e.kind === 'item' && !e.belongs_to && !(e.accessories || []).length) more.push([t('belongsToBtn'), async () => {
     closeDialog();
-    const m = await pickItem(t('pickMain'), [e.id]);
-    if (m) attachTo(e.id, m.id);
+    const m = await pickItem(t('pickMain'), [e.id], (x) => api('POST', `/api/entries/${e.id}/attach`, { to: x.id }));
+    if (m) { toast(t('saved')); route(); }
   }]);
   if (e.ports && e.ports.length) more.push([t('whatFits'), () => fitsDialog(e)]);
   if (!e.children.length) more.push([t('del'), () => { closeDialog(); delEntry(e); }, 'danger']);
@@ -572,8 +597,9 @@ async function entryView(id) {
     const accHead = h('div', { class: 'panel-head' }, h('h3', { text: t('accessories') }), accs.length ? h('span', { class: 'meta', text: String(accs.length) }) : null,
       h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/new/item?goes=' + e.id, text: t('newAccessory') }),
       h('button', { class: 'small', text: t('addAccessory'), onclick: async () => {
-        const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)]);
-        if (a) attachTo(a.id, e.id);
+        const a = await pickItem(t('pickAccessory'), [e.id, ...accs.filter((x) => x.attached).map((x) => x.id)],
+          (x) => api('POST', `/api/entries/${x.id}/attach`, { to: e.id }));
+        if (a) { toast(t('saved')); route(); }
       } }));
     const accList = h('div', { class: 'list' }, accs.map((a) => {
       const row = entryRow(Object.assign({}, a, { path: a.attached ? [] : a.path }), { showPath: !a.attached, accessory: true });
@@ -680,7 +706,7 @@ async function pickLocation(title, opts) {
     codeIn.classList.add('spacer');
     const body = h('div', {}, filter, h('div', { class: 'field' }, list), codeRow);
     const d = openDialog(title, body);
-    d.addEventListener('close', () => resolve(null), { once: true });
+    onDialogClosed(() => resolve(null));
     draw();
     setTimeout(() => filter.focus(), 50);
   });
@@ -1009,9 +1035,10 @@ async function formView(o) {
     const mainWhere = h('p', { class: 'meta' });
     clear.addEventListener('click', () => { main = null; showMain(); });
     const pickMain = async () => {
-      const m = await pickItem(t('pickMain'), []);
+      const m = await pickItem(t('pickMain'), [], async (x) => {
+        if (x.goes_with) throw new Error(t('isAccessory').replace('%s', x.name).replace('%m', x.goes_with_name));
+      });
       if (!m) return;
-      if (m.goes_with) { toast(t('belongsTo') + ' ' + m.goes_with_name, true); return; }
       main = { id: m.id, name: m.name + (m.label ? ' · ' + m.label : ''), label: pathText(m.path) };
       showMain();
     };
@@ -1482,7 +1509,7 @@ async function settingsView() {
       const code = h('code', { text: x.token });
       openDialog(x.name, h('div', {}, h('p', { class: 'muted', text: t('tokOnce') }), h('div', { class: 'mcpurl' }, code,
         h('button', { class: 'small', text: t('copy'), onclick: () => navigator.clipboard.writeText(x.token).then(() => toast(t('copied'))) }))));
-      $('dlg').addEventListener('close', () => route(), { once: true });
+      onDialogClosed(() => route());
     } catch (err) { fail(err); }
   };
   const tokPanel = panel(t('tokens'), h('div', { class: 'panel-body' },

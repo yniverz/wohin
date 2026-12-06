@@ -422,3 +422,48 @@ func TestAPITokens(t *testing.T) {
 		t.Fatal("unknown token accepted", code)
 	}
 }
+
+// TestAccessoryAPI covers attaching from the accessory's own page (POST /api/entries/{cable}/attach) incl. the
+// refusals the UI must show, take-out and creating an item as an accessory.
+func TestAccessoryAPI(t *testing.T) {
+	ts, _ := setup(t)
+	post := func(path, body string) (int, string) {
+		r, b := do(t, ts, req{method: "POST", path: path, user: me, body: body})
+		return r.StatusCode, b
+	}
+	post("/api/entries", `{"kind":"site","name":"Home"}`)                          // 1
+	post("/api/entries", `{"kind":"place","name":"Office","parent_id":1}`)         // 2
+	post("/api/entries", `{"kind":"box","name":"Box","parent_id":2,"code":"B12"}`) // 3
+	post("/api/entries", `{"kind":"item","name":"Label printer","parent_id":2}`)   // 4
+	post("/api/entries", `{"kind":"item","name":"USB mini cable","parent_id":3}`)  // 5
+	post("/api/entries", `{"kind":"item","name":"Spare cable","parent_id":3}`)     // 6
+	if c, b := post("/api/entries/5/attach", `{"to":4}`); c != 200 || !strings.Contains(b, `"goes_with":4`) || !strings.Contains(b, `"parent_id":2`) || !strings.Contains(b, `"attached":true`) {
+		t.Fatal("attach from the cable's page", c, b)
+	}
+	// refusals come back as 400 with a message the dialog shows
+	if c, b := post("/api/entries/6/attach", `{"to":5}`); c != 400 || !strings.Contains(b, "itself belongs to") {
+		t.Fatal("attach to an accessory", c, b)
+	}
+	if c, b := post("/api/entries/4/attach", `{"to":6}`); c != 400 || !strings.Contains(b, "accessories of its own") {
+		t.Fatal("main item attached elsewhere", c, b)
+	}
+	if c, b := post("/api/entries/3/attach", `{"to":4}`); c != 400 || !strings.Contains(b, "only items") {
+		t.Fatal("box attached", c, b)
+	}
+	if c, b := post("/api/entries/5/take-out", `{"code":"B12"}`); c != 200 || !strings.Contains(b, `"attached":false`) || !strings.Contains(b, `"parent_id":3`) {
+		t.Fatal("take out into a box by code", c, b)
+	}
+	if c, b := post("/api/entries", `{"kind":"item","name":"Power adapter","goes_with":4}`); c != 201 || !strings.Contains(b, `"parent_id":2`) {
+		t.Fatal("create as accessory", c, b)
+	}
+	_, b := do(t, ts, req{path: "/api/entries/4", user: me})
+	if !strings.Contains(b, `"accessories":[`) || !strings.Contains(b, "USB mini cable") || !strings.Contains(b, "Power adapter") {
+		t.Fatal("main item accessories", b)
+	}
+	// regression guard for the UI: a dialog's close listener must ignore the close event of the dialog shown before
+	// (opening a picker from the "More…" menu once ended the picker before anything was picked)
+	_, js := do(t, ts, req{path: "/static/app.js", user: me})
+	if strings.Count(js, "addEventListener('close'") != 1 || !strings.Contains(js, "function onDialogClosed") {
+		t.Fatal("app.js must use onDialogClosed for close listeners")
+	}
+}
