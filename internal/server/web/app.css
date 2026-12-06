@@ -136,6 +136,11 @@ a.plain { color: inherit; text-decoration: none; }
 .consent p { color: var(--muted); font-size: 13.5px; }
 .auth p { color: var(--muted); font-size: 13.5px; text-align: center; }
 dialog { width: min(560px, calc(100vw - 24px)); }
+/* Stipple's ":where(body > :not(canvas))" makes every child of body position: relative – for a modal <dialog> in the
+   top layer that means "absolute at the top of the document", so with the page scrolled down it opened out of view.
+   A modal dialog stays fixed in the middle of the visible viewport. */
+dialog[open] { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: min(94vh, 94dvh); }
+dialog[open] .dialog-body { max-height: calc(min(94vh, 94dvh) - 58px); }
 
 @media (max-width: 860px) {
   /* phones: one scroll area – the page itself – instead of Stipple's inner view scroller (two nested scroll areas
