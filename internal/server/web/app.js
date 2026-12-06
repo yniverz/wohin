@@ -1063,9 +1063,21 @@ function stdField(input, stds, onPick) {
     if (!items.length || (items.length === 1 && items[0].x.name === input.value.trim())) { box.hidden = true; return; }
     box.replaceChildren(...items.map(({ x, via }) => h('div', { class: 'li pick', role: 'option', onmousedown: (ev) => { ev.preventDefault(); pick(x); } },
       h('span', { class: 'main' }, h('span', { class: 'name', text: x.name }),
-        h('span', { class: 'sub', text: [via ? t('alsoCalled') + ' ' + via : '', x.family, x.uses ? t('usedTimes').replace('%n', x.uses) : t('notUsedYet')].filter(Boolean).join(' · ') })))));
+        h('span', { class: 'sub', text: [via ? t('alsoCalled') + ' ' + via : '', x.family, x.uses ? t('usedTimes').replace('%n', x.uses) : t('notUsedYet')].filter(Boolean).join(' · ') }),
+        x.description ? h('span', { class: 'desc', text: x.description }) : null))));
     box.hidden = false;
   };
+  // the description of the standard in the field (which end is which side …) right under it
+  const info = h('div', { class: 'stdinfo' });
+  const showInfo = () => {
+    const q = normStd(input.value);
+    const x = q ? stds.find((y) => normStd(y.name) === q || (y.aliases || []).some((a) => normStd(a) === q)) : null;
+    info.textContent = x && x.description ? x.description : '';
+    info.hidden = !info.textContent;
+  };
+  input.addEventListener('input', showInfo);
+  input.addEventListener('change', showInfo);
+  showInfo();
   input.addEventListener('input', draw);
   input.addEventListener('focus', draw);
   input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 150));
@@ -1079,7 +1091,7 @@ function stdField(input, stds, onPick) {
       ev.preventDefault(); ev.stopPropagation(); pick(items[active].x);
     } else if (ev.key === 'Escape') { ev.stopPropagation(); box.hidden = true; }
   });
-  return h('div', { class: 'stdpick' }, input, box);
+  return h('div', { class: 'stdpick' }, input, box, info);
 }
 
 function sideSelect(value) {

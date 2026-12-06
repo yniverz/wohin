@@ -100,6 +100,8 @@ label.check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .portrow:not(.two-col) > .stdpick { grid-column: 1 / -1; }
 }
 .stdopts .li.sel { background: var(--fill-hi); }
+.stdopts .desc { font-size: 12px; color: var(--muted); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stdinfo { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
 .panel.overflow-ok, .panel.overflow-ok > .panel-body { overflow: visible; }   /* suggestion lists may reach past the panel */
 .panel.overflow-ok { position: relative; z-index: 2; }
 .typeopts { position: absolute; left: 0; right: 0; top: 100%; z-index: 20; margin-top: 4px; max-height: 320px; overflow-y: auto;

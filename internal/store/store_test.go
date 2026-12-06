@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1088,3 +1089,35 @@ func TestMoveQuantity(t *testing.T) {
 }
 
 func strp(v string) *string { return &v }
+
+func TestStandardsSeedUpgrade(t *testing.T) {
+	s := open(t)
+	sts, _ := s.Standards("C14")
+	if len(sts) == 0 || sts[0].Name != "IEC C13/C14" || !strings.Contains(sts[0].Desc, "C14 = Eingang am Gerät") {
+		t.Fatalf("IEC C13/C14 = %+v", sts)
+	}
+	// a database seeded by an older version: new built-ins and descriptions arrive, user standards stay as they are
+	s.db.Exec(`UPDATE standards SET description = ''`)
+	s.db.Exec(`DELETE FROM standards WHERE name = 'IEC C15/C16'`)
+	s.db.Exec(`INSERT INTO standards(name, name_norm, family, neutral, builtin, description) VALUES ('Mein Stecker', 'meinstecker', '', 0, 0, 'eigene Notiz')`)
+	s.db.Exec(`UPDATE meta SET value = '1' WHERE key = 'standards_seed'`)
+	if err := s.ensurePorts(); err != nil {
+		t.Fatal(err)
+	}
+	if id, canon, _ := lookupStandard(s.db, "Warmgerätestecker"); id == 0 || canon != "IEC C15/C16" {
+		t.Fatal("new built-in standard missing after upgrade")
+	}
+	all, _ := s.Standards("")
+	for _, st := range all {
+		if st.Name == "Schuko" && st.Desc == "" {
+			t.Fatal("description not filled on upgrade")
+		}
+		if st.Name == "Mein Stecker" && st.Desc != "eigene Notiz" {
+			t.Fatal("user standard changed")
+		}
+	}
+	// descriptions are searchable
+	if w, _ := s.Standards("Wasserkocher"); len(w) == 0 || w[0].Name != "IEC C15/C16" {
+		t.Fatalf("search by description = %+v", w)
+	}
+}

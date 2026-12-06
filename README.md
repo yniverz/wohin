@@ -28,6 +28,9 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   free its things. One project is built in: **with me / on the go** – "Take along" puts something there without
   inventing a project name. Items and boxes can be **lent** to other people (holder, quantity, due date; overdue
   first); lending to "me" is the same as taking it along. Connect and What fits still show busy things, with a hint.
+- **Built-in standards**: ~120 connectors, batteries, tool batteries, bulbs, threads, bits, lens mounts with aliases and a
+  short (German) description shown while picking – incl. which end is which side where names confuse (IEC C13 = cable
+  end = plug, C14 = device inlet = socket). New built-ins reach existing databases on start (`standardsSeedVersion`).
 - **Moving some pieces**: part of a counted item (1 of 6 smart plugs) can go elsewhere – it joins a matching entry
   there (same type and label, counted, no accessories) or becomes a new one; only free pieces move, optionally marked in
   use right away; an emptied source is offered for deletion.

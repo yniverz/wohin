@@ -42,6 +42,7 @@ type Standard struct {
 	Family  string   `json:"family,omitempty"`
 	Neutral bool     `json:"neutral,omitempty"` // usually genderless
 	Aliases []string `json:"aliases,omitempty"`
+	Desc    string   `json:"description,omitempty"` // what it is, which end is which side (built-in ones)
 	Uses    int      `json:"uses"`
 }
 
@@ -76,16 +77,25 @@ func NormalizeStandard(s string) string {
 	return b.String()
 }
 
+// standardsSeedVersion: bump when seedStandards changes; existing databases then get the new built-ins, aliases and
+// descriptions (user-learned standards are never changed).
+const standardsSeedVersion = "2"
+
 func (s *Store) ensurePorts() error {
 	if _, err := s.db.Exec(portsSchema); err != nil {
 		return err
 	}
+	if err := addColumns(s.db, "standards", map[string]string{
+		"description": `ALTER TABLE standards ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+	}); err != nil {
+		return err
+	}
 	var seeded string
 	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'standards_seed'`).Scan(&seeded)
-	if err == nil {
+	if err == nil && seeded == standardsSeedVersion {
 		return nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	tx, err := s.db.Begin()
@@ -98,13 +108,19 @@ func (s *Store) ensurePorts() error {
 		if err != nil {
 			return err
 		}
+		// describe it only if it really is this standard (not one an alias of the new name led to) and it is built in
+		// or has no description yet
+		if _, err := tx.Exec(`UPDATE standards SET description = ?, family = CASE WHEN family = '' THEN ? ELSE family END
+			WHERE id = ? AND name_norm = ? AND (builtin = 1 OR description = '')`, st.Desc, st.Family, id, NormalizeStandard(st.Name)); err != nil {
+			return err
+		}
 		for _, a := range st.Aliases {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO standard_aliases(alias_norm, alias, standard_id) VALUES (?,?,?)`, NormalizeStandard(a), a, id); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES ('standards_seed', '1')`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO meta(key, value) VALUES ('standards_seed', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, standardsSeedVersion); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -230,7 +246,7 @@ func (s *Store) SetPorts(entryID int64, ports []Port, actor string) ([]Port, err
 
 // Standards lists the known standards (optionally filtered by a query), most used first.
 func (s *Store) Standards(q string) ([]Standard, error) {
-	rows, err := s.db.Query(`SELECT s.id, s.name, s.family, s.neutral,
+	rows, err := s.db.Query(`SELECT s.id, s.name, s.family, s.neutral, s.description,
 		(SELECT COUNT(*) FROM type_ports p WHERE p.standard_id = s.id),
 		COALESCE((SELECT group_concat(alias, '|') FROM standard_aliases a WHERE a.standard_id = s.id), '')
 		FROM standards s`)
@@ -244,7 +260,7 @@ func (s *Store) Standards(q string) ([]Standard, error) {
 		var st Standard
 		var neutral int
 		var aliases string
-		if err := rows.Scan(&st.ID, &st.Name, &st.Family, &neutral, &st.Uses, &aliases); err != nil {
+		if err := rows.Scan(&st.ID, &st.Name, &st.Family, &neutral, &st.Desc, &st.Uses, &aliases); err != nil {
 			return nil, err
 		}
 		st.Neutral = neutral == 1
@@ -252,7 +268,7 @@ func (s *Store) Standards(q string) ([]Standard, error) {
 			st.Aliases = strings.Split(aliases, "|")
 		}
 		if qn != "" {
-			hay := NormalizeStandard(st.Name) + " " + NormalizeStandard(st.Family)
+			hay := NormalizeStandard(st.Name) + " " + NormalizeStandard(st.Family) + " " + NormalizeStandard(st.Desc)
 			for _, a := range st.Aliases {
 				hay += " " + NormalizeStandard(a)
 			}
@@ -278,83 +294,4 @@ func (s *Store) Standards(q string) ([]Standard, error) {
 func (s *Store) ResolveStandard(name string) (string, error) {
 	_, canon, err := lookupStandard(s.db, name)
 	return canon, err
-}
-
-// seedStandards is a small starting catalogue; everything else is learned as users type it.
-var seedStandards = []struct {
-	Name, Family string
-	Neutral      bool
-	Aliases      []string
-}{
-	{"USB-A", "USB", false, []string{"USB Typ A", "USB Type A"}},
-	{"USB-B", "USB", false, []string{"USB Typ B", "USB Type B"}},
-	{"USB-C", "USB", false, []string{"USB Typ C", "USB Type C", "Type-C"}},
-	{"Micro-USB", "USB", false, []string{"Micro USB B", "microUSB"}},
-	{"Mini-USB", "USB", false, []string{"Mini USB B"}},
-	{"Lightning", "USB", false, nil},
-	{"HDMI", "Video", false, nil},
-	{"Mini-HDMI", "Video", false, []string{"HDMI Typ C"}},
-	{"Micro-HDMI", "Video", false, []string{"HDMI Typ D"}},
-	{"DisplayPort", "Video", false, []string{"DP"}},
-	{"Mini DisplayPort", "Video", false, []string{"mDP", "Mini DP"}},
-	{"DVI", "Video", false, nil},
-	{"VGA", "Video", false, nil},
-	{"Klinke 3,5 mm", "Audio", false, []string{"3.5 mm jack", "Miniklinke", "AUX", "TRS 3.5"}},
-	{"Klinke 6,35 mm", "Audio", false, []string{"6.3 mm jack", "6,3 mm Klinke", "Großklinke"}},
-	{"XLR", "Audio", false, []string{"XLR 3-pol"}},
-	{"Cinch", "Audio", false, []string{"RCA"}},
-	{"Toslink", "Audio", false, []string{"optisch", "optical"}},
-	{"Speakon", "Audio", false, nil},
-	{"RJ45", "Netzwerk", false, []string{"Ethernet", "LAN", "8P8C"}},
-	{"RJ11", "Netzwerk", false, nil},
-	{"Schuko", "Strom", false, []string{"Typ F", "CEE 7/4"}},
-	{"Eurostecker", "Strom", false, []string{"Typ C", "CEE 7/16"}},
-	{"IEC C13/C14", "Strom", false, []string{"Kaltgeräte", "C13", "C14", "Kaltgerätestecker"}},
-	{"IEC C7/C8", "Strom", false, []string{"C7", "C8", "Euro 8", "Doppelnut"}},
-	{"IEC C5/C6", "Strom", false, []string{"C5", "C6", "Kleeblatt", "Mickey Mouse"}},
-	{"powerCON", "Strom", false, nil},
-	{"powerCON TRUE1", "Strom", false, nil},
-	{"CEE 16 A blau", "Strom", false, []string{"CEE blau", "Camping-Stecker"}},
-	{"CEE 32 A rot", "Strom", false, nil},
-	{"Hohlstecker 5,5×2,1", "Strom", false, []string{"barrel 5.5x2.1", "DC 5.5x2.1"}},
-	{"Hohlstecker 5,5×2,5", "Strom", false, []string{"barrel 5.5x2.5", "DC 5.5x2.5"}},
-	{"Anderson Powerpole", "Strom", true, nil},
-	{"AA", "Batterie", false, []string{"Mignon", "LR6"}},
-	{"AAA", "Batterie", false, []string{"LR03"}},
-	{"C", "Batterie", false, []string{"Baby", "LR14"}},
-	{"D", "Batterie", false, []string{"Mono", "LR20"}},
-	{"9V", "Batterie", false, []string{"9V-Block", "E-Block", "6LR61"}},
-	{"CR2032", "Batterie", false, nil},
-	{"CR123A", "Batterie", false, nil},
-	{"18650", "Batterie", false, nil},
-	{"LR44", "Batterie", false, []string{"AG13"}},
-	{"E27", "Leuchtmittel", false, nil},
-	{"E14", "Leuchtmittel", false, nil},
-	{"GU10", "Leuchtmittel", false, nil},
-	{"GU5.3", "Leuchtmittel", false, []string{"MR16"}},
-	{"G9", "Leuchtmittel", false, nil},
-	{"B22", "Leuchtmittel", false, nil},
-	{"SD", "Speicherkarte", false, []string{"SDHC", "SDXC"}},
-	{"microSD", "Speicherkarte", false, []string{"microSDHC", "microSDXC"}},
-	{"M3", "Gewinde", false, nil},
-	{"M4", "Gewinde", false, nil},
-	{"M5", "Gewinde", false, nil},
-	{"M6", "Gewinde", false, nil},
-	{"M8", "Gewinde", false, nil},
-	{"1/4\" Stativgewinde", "Gewinde", false, []string{"1/4-20 UNC", "Stativschraube"}},
-	{"3/8\" Stativgewinde", "Gewinde", false, []string{"3/8-16 UNC"}},
-	{"PH1", "Schraubenantrieb", false, []string{"Phillips 1", "Kreuz 1"}},
-	{"PH2", "Schraubenantrieb", false, []string{"Phillips 2", "Kreuz 2"}},
-	{"PZ2", "Schraubenantrieb", false, []string{"Pozidriv 2"}},
-	{"T20", "Schraubenantrieb", false, []string{"Torx 20", "TX20"}},
-	{"T25", "Schraubenantrieb", false, []string{"Torx 25", "TX25"}},
-	{"Innensechskant 4 mm", "Schraubenantrieb", false, []string{"Inbus 4", "Hex 4"}},
-	{"GEKA", "Schlauch", true, []string{"Klauenkupplung"}},
-	{"Gardena-Klick", "Schlauch", false, []string{"Schlauchsteckverbinder"}},
-	{"Canon EF", "Objektiv", false, []string{"EF"}},
-	{"Canon RF", "Objektiv", false, []string{"RF"}},
-	{"Sony E", "Objektiv", false, []string{"E-Mount"}},
-	{"Nikon F", "Objektiv", false, nil},
-	{"Nikon Z", "Objektiv", false, nil},
-	{"Micro Four Thirds", "Objektiv", false, []string{"MFT", "M4/3"}},
 }

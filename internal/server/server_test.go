@@ -512,6 +512,13 @@ func TestAccessoryAPI(t *testing.T) {
 	if !strings.Contains(js, "function leaveTo(") || strings.Contains(js, "location.hash = '#/e/' + id") || strings.Contains(js, "location.hash = '#/types'") {
 		t.Fatal("app.js must leave forms / deleted pages with leaveTo")
 	}
+	// standards carry descriptions (which end is which side), shown under the field and in the suggestions
+	if !strings.Contains(js, "class: 'stdinfo'") || !strings.Contains(js, "x.description") {
+		t.Fatal("app.js must show standard descriptions")
+	}
+	if _, sd := do(t, ts, req{path: "/api/standards", user: me}); !strings.Contains(sd, "C14 = Eingang am Gerät") {
+		t.Fatal("IEC description missing")
+	}
 	// the suggestions come from /api/standards with use counts and aliases
 	_, sj := do(t, ts, req{path: "/api/standards", user: me})
 	if !strings.Contains(sj, `"uses":`) || !strings.Contains(sj, `"aliases":`) {
