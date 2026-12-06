@@ -441,17 +441,26 @@ func (s *Store) ids(q string, args ...any) ([]int64, error) {
 
 // Export is a complete JSON backup of the inventory (photos as file names).
 type Export struct {
-	Version int                `json:"version"`
-	Types   []Type             `json:"types"`
-	Entries []Entry            `json:"entries"`
-	Aliases map[string][]Alias `json:"aliases"`
-	Photos  map[string][]Photo `json:"photos"`
-	History []Event            `json:"history"`
+	Version  int                `json:"version"`
+	Types    []Type             `json:"types"`
+	Projects []Project          `json:"projects"`
+	Uses     []Use              `json:"uses"`
+	Entries  []Entry            `json:"entries"`
+	Aliases  map[string][]Alias `json:"aliases"`
+	Photos   map[string][]Photo `json:"photos"`
+	History  []Event            `json:"history"`
 }
 
 // ExportAll returns everything.
 func (s *Store) ExportAll() (Export, error) {
-	ex := Export{Version: 2, Aliases: map[string][]Alias{}, Photos: map[string][]Photo{}}
+	ex := Export{Version: 3, Aliases: map[string][]Alias{}, Photos: map[string][]Photo{}}
+	var err error
+	if ex.Projects, err = s.Projects(true); err != nil {
+		return ex, err
+	}
+	if ex.Uses, err = queryUses(s.db, ``); err != nil {
+		return ex, err
+	}
 	tids, err := s.ids(`SELECT id FROM types ORDER BY id`)
 	if err != nil {
 		return ex, err

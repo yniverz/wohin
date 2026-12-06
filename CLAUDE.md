@@ -31,7 +31,9 @@ endpoint with its own OAuth authorization server.
   ports (`ports.go`: standards with aliases + seed catalogue, `NormalizeStandard`, sides plug/socket/neutral) and the
   chain search / what-fits (`connect.go`, BFS over items with ≥ 2 port slots, respects quantity), in use + loans
   (`loans.go`; columns `in_use*` added by migration, table `loans`; summaries carry status for every list).
-  Types (`types.go`): items reference `types` (`type_id`, own `label`); shared fields + ports (`type_ports`) live on the
+  Uses + projects (`projects.go`): table `uses` (open/ended, project, quantity) is the truth for "in use"; the
+  entry columns `in_use*` are a cache (`syncUseCache`); built-in project = `builtin=1` ("with me"), lending to "me"
+  becomes a use of it. Types (`types.go`): items reference `types` (`type_id`, own `label`); shared fields + ports (`type_ports`) live on the
   type and are overlaid on read (`overlayType`); entries keep a mirror of name/category/unit for lists (`syncTypeItems`).
 - `internal/label`: label PNG (1-bit, 360 dpi pHYs, QR via `rsc.io/qr`, Go fonts) and `.lbx` (STORE zip of label.xml,
   prop.xml, 32-bit BMPs; 24 mm tape, PT-P700 band of 18 mm).

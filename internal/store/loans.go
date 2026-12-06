@@ -24,7 +24,8 @@ type Loan struct {
 	Returned  int64      `json:"returned,omitempty"`
 	CreatedBy string     `json:"created_by,omitempty"`
 	Overdue   bool       `json:"overdue,omitempty"`
-	Entry     *Summary   `json:"entry,omitempty"` // in lists
+	UseID     int64      `json:"use_id,omitempty"` // lending to "me" became this use of the built-in project
+	Entry     *Summary   `json:"entry,omitempty"`  // in lists
 	Path      []PathPart `json:"-"`
 }
 
@@ -74,7 +75,8 @@ func (s *Store) ensureLoans() error {
 	return nil
 }
 
-// SetInUse marks an item as in use (or not).
+// SetInUse is the simple switch: on = in use without a project (if it isn't already; then only the note of its first
+// use changes), off = every open use ends. StartUse/EndUse are the full form.
 func (s *Store) SetInUse(id int64, on bool, note, actor string) (Entry, error) {
 	note = strings.TrimSpace(note)
 	if len([]rune(note)) > 200 {
@@ -94,29 +96,25 @@ func (s *Store) SetInUse(id int64, on bool, note, actor string) (Entry, error) {
 	if e.Kind != KindItem {
 		return e, userErr("only items can be in use")
 	}
-	now := s.unix()
 	if on {
-		since := now
-		if e.InUse && e.UseSince != 0 {
-			since = e.UseSince // only the note changes
+		open, err := queryUses(tx, `WHERE u.entry_id = ? AND u.ended IS NULL`, id)
+		if err != nil {
+			return e, err
 		}
-		_, err = tx.Exec(`UPDATE entries SET in_use = 1, in_use_note = ?, in_use_since = ?, updated = ? WHERE id = ?`, note, since, now, id)
-		e.InUse, e.UseNote, e.UseSince = true, note, since
-	} else {
-		_, err = tx.Exec(`UPDATE entries SET in_use = 0, in_use_note = '', in_use_since = NULL, updated = ? WHERE id = ?`, now, id)
-		e.InUse, e.UseNote, e.UseSince = false, "", 0
-	}
-	if err != nil {
+		if len(open) > 0 {
+			if _, err := tx.Exec(`UPDATE uses SET note = ? WHERE id = ?`, note, open[0].ID); err != nil {
+				return e, err
+			}
+			if err := syncUseCache(tx, id); err != nil {
+				return e, err
+			}
+		} else if _, err := s.startUse(tx, id, UseRequest{Note: note}, actor); err != nil {
+			return e, err
+		}
+	} else if err := s.endAllUses(tx, id, actor); err != nil {
 		return e, err
 	}
-	detail := "no longer in use"
-	if on {
-		detail = "in use"
-		if note != "" {
-			detail += ": " + note
-		}
-	}
-	if err := addEvent(tx, now, id, e.Name, "in_use", detail, actor); err != nil {
+	if e, err = getEntry(tx, id); err != nil {
 		return e, err
 	}
 	return e, tx.Commit()
@@ -167,7 +165,23 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 	if e.Kind != KindItem && e.Kind != KindBox {
 		return Loan{}, userErr("only items and boxes can be lent")
 	}
+	// lending to oneself is taking it along: a use of the built-in "with me" project (one concept, not two)
+	if isMe(r.Holder) && e.Kind == KindItem {
+		note := r.Note
+		if r.Due != "" {
+			note = strings.TrimSpace(note + " (until " + r.Due + ")")
+		}
+		u, err := s.startUse(tx, id, UseRequest{Project: "me", Quantity: r.Quantity, Note: note}, actor)
+		if err != nil {
+			return Loan{}, err
+		}
+		return Loan{EntryID: id, Holder: r.Holder, Quantity: u.Quantity, Since: u.Since, Due: r.Due, Note: r.Note, CreatedBy: actor, UseID: u.ID}, tx.Commit()
+	}
 	units, n, err := openLent(tx, id)
+	if err != nil {
+		return Loan{}, err
+	}
+	used, nUses, err := usedUnits(tx, id)
 	if err != nil {
 		return Loan{}, err
 	}
@@ -179,13 +193,17 @@ func (s *Store) Lend(id int64, r LendRequest, actor string) (Loan, error) {
 		if n > 0 {
 			return Loan{}, userErr("%q is already lent out – return it first", e.Name)
 		}
+		if nUses > 0 {
+			return Loan{}, userErr("%q is in use – end that first", e.Name)
+		}
 	} else {
+		free := *e.Quantity - units - used
 		if r.Quantity == nil {
-			q := *e.Quantity - units
+			q := free
 			r.Quantity = &q
 		}
-		if *r.Quantity <= 0 || *r.Quantity > *e.Quantity-units {
-			return Loan{}, userErr("%q: %d of %d available – lend 1 to %d", e.Name, *e.Quantity-units, *e.Quantity, *e.Quantity-units)
+		if *r.Quantity <= 0 || *r.Quantity > free {
+			return Loan{}, userErr("%q: %d of %d available – lend 1 to %d", e.Name, free, *e.Quantity, free)
 		}
 	}
 	now := s.unix()

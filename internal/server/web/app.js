@@ -64,7 +64,13 @@ const T = {
   typeFields: ['Angaben zum neuen Typ (für alle Exemplare)', 'About the new type (shared by all its items)'], noInstances: ['Noch keine Exemplare.', 'No items yet.'],
   allTypes: ['Alle Typen', 'All types'], typeCount: ['Typen', 'types'],
   itemsP: ['Gegenstände', 'items'], boxesP: ['Kisten', 'boxes'], placesP: ['Orte', 'places'], withMe: ['bei mir', 'with me'],
-  more: ['Mehr…', 'More…'], inUseNow: ['Ist schon in Benutzung', 'Already in use'], viaItem: ['gefunden über Exemplar', 'found via item'],
+  more: ['Mehr…', 'More…'], withMeProject: ['Bei mir / unterwegs', 'With me / on the go'], projects: ['Projekte', 'Projects'], project: ['Projekt', 'Project'], noProject: ['ohne Projekt', 'no project'],
+  newProject: ['+ Neues Projekt…', '+ New project…'], projectName: ['Name des Projekts', 'Project name'], takeAlong: ['Mitnehmen', 'Take along'],
+  endUse: ['Beenden', 'End'], forProject: ['für', 'for'], usedNow: ['Jetzt dafür in Benutzung', 'In use for it now'], usedBefore: ['Früher dafür benutzt', 'Used for it before'],
+  finishProject: ['Abschließen', 'Finish'], finishRelease: ['Abschließen und Sachen freigeben', 'Finish and release the things'], finishKeep: ['Nur abschließen', 'Only finish'],
+  finishQ: ['Sollen die Sachen dieses Projekts danach wieder frei sein (nicht mehr in Benutzung)?', 'Should its things be free again afterwards (no longer in use)?'],
+  reopen: ['Wieder öffnen', 'Reopen'], finished: ['abgeschlossen', 'finished'], active: ['aktiv', 'active'], showFinished: ['Abgeschlossene zeigen', 'Show finished'],
+  lentOut: ['Verliehen', 'Lent out'], nothingUsed: ['Nichts.', 'Nothing.'], descriptionOpt: ['Beschreibung (optional)', 'Description (optional)'], builtinHint: ['Eingebaut: für alles, was du gerade dabei hast.', 'Built in: for whatever you have with you.'], inUseNow: ['Ist schon in Benutzung', 'Already in use'], viaItem: ['gefunden über Exemplar', 'found via item'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
@@ -144,7 +150,7 @@ function fmtDue(d) { const [y, m, dd] = d.split('-'); return DE ? `${dd}.${m}.${
 // status tags of an entry summary: in use, lent (overdue in red)
 function statusTags(x) {
   const out = [];
-  if (x.in_use) out.push(h('span', { class: 'tag busy', title: x.in_use_note || '', text: t('inUse') }));
+  if (x.in_use) out.push(h('span', { class: 'tag busy', title: x.in_use_note || '', text: t('inUse') + (x.quantity !== null && x.quantity !== undefined && x.used ? ` (${x.used})` : '') }));
   if (x.lent) {
     let txt = holderText(x.lent_to) + (x.quantity !== null && x.quantity !== undefined ? ` (${x.lent})` : '');
     if (x.due) txt += ' · ' + t('until') + ' ' + fmtDue(x.due);
@@ -235,6 +241,8 @@ async function route() {
       case 't': return await typeView(+parts[1]);
       case 'edit-type': return await typeEditView(+parts[1]);
       case 'types': return await typesView();
+      case 'projects': return await projectsView(params.get('all') === '1');
+      case 'p': return await projectView(+parts[1]);
       case 'edit': return await formView({ id: +parts[1] });
       case 'code': return await codeView(parts.slice(1).join('/'));
       case 'labels': return await labelsView();
@@ -255,8 +263,9 @@ function render(...kids) {
 
 // ---------- home
 async function home() {
-  const [sites, hist, stats, loans] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans')]);
+  const [sites, hist, stats, loans, projects] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans'), api('GET', '/api/projects')]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
+    h('a', { class: 'btn small ghost', href: '#/projects', text: t('projects') }),
     h('a', { class: 'btn small ghost', href: '#/types', text: t('types') }));
   const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
   if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
@@ -264,8 +273,14 @@ async function home() {
     h('span', { class: 'meta spacer', text: `${stats.item} ${t('itemsP')} · ${stats.box} ${t('boxesP')} · ${stats.place} ${t('placesP')}` }),
     h('a', { class: 'btn primary', href: '#/new/site', text: t('newSite') }));
   const kids = [panel(head, list, foot)];
+  const withMe = projects.find((p) => p.builtin);
+  if (withMe && withMe.open) {
+    const wp = await api('GET', '/api/projects/' + withMe.id);
+    kids.push(panel(h('div', { class: 'panel-head' }, h('h3', {}, h('a', { class: 'plain', href: '#/p/' + withMe.id, text: projectName(withMe) })), h('span', { class: 'meta', text: String(wp.uses.length) })),
+      h('div', { class: 'list' }, wp.uses.map((u) => entryRow(u.entry, { showPath: true })))));
+  }
   if (loans.length) {
-    kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('away') }), h('span', { class: 'meta', text: String(loans.length) })),
+    kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('lentOut') }), h('span', { class: 'meta', text: String(loans.length) })),
       h('div', { class: 'list' }, loans.map((l) => entryRow(l.entry, { showPath: true })))));
   }
   if (hist.length) kids.push(panel(t('recent'), h('div', { class: 'panel-body hist' }, hist.map(eventRow))));
@@ -283,7 +298,7 @@ function detailText(ev) {
     case 'deleted': return d.replace(/^from /, 'aus ');
     case 'photo': return d === 'photo added' ? 'Foto hinzugefügt' : d === 'photo removed' ? 'Foto entfernt' : d;
     case 'code': return d.replace(/^alias (.*) added$/, 'Code $1 verknüpft').replace(/^alias (.*) removed$/, 'Code $1 entfernt');
-    case 'in_use': return d === 'no longer in use' ? 'nicht mehr in Benutzung' : d.replace(/^in use/, 'in Benutzung');
+    case 'in_use': return d.replace(/no longer in use/, 'nicht mehr in Benutzung').replace(/in use for /, 'in Benutzung für ').replace(/(^|\d+ )in use/, '$1in Benutzung');
     case 'quantity': return d.replace(/not counted/g, 'nicht gezählt');
     case 'lent': return d.replace(/^(\d+ )?to (.+?)( until (\S+))?$/, (_, n, who, __, due) => (n || '') + holderText(who) + (due ? ' bis ' + fmtDue(due) : ''));
     case 'returned': return d.replace(/^(\d+ )?from (.+)$/, (_, n, who) => (n || '') + 'von ' + who);
@@ -366,9 +381,12 @@ async function entryView(id) {
   const head = h('div', { class: 'ehead' });
   head.append(crumbs(e.path));
   head.append(title);
-  if (e.in_use) {
-    head.append(h('div', { class: 'note warn statusline' }, h('span', { text: t('inUse') + (e.in_use_note ? ' – ' + e.in_use_note : '') + (e.in_use_since ? ' · ' + t('sinceW') + ' ' + fmtDate(e.in_use_since) : '') }),
-      h('button', { class: 'small ghost', text: t('inUseOff'), onclick: async () => { try { await api('POST', `/api/entries/${id}/in-use`, { in_use: false }); route(); } catch (err) { fail(err); } } })));
+  for (const u of e.uses || []) {
+    const qty = u.quantity !== null && u.quantity !== undefined ? `${u.quantity}${e.unit ? ' ' + e.unit : '×'} ` : '';
+    const proj = u.project_id ? h('a', { href: '#/p/' + u.project_id, text: projectName(u) }) : null;
+    head.append(h('div', { class: 'note warn statusline' },
+      h('span', {}, qty + t('inUse') + (proj ? ' · ' + t('forProject') + ' ' : ''), proj, (u.note ? ' – ' + u.note : '') + ' · ' + t('sinceW') + ' ' + fmtDate(u.since)),
+      h('button', { class: 'small ghost', text: t('endUse'), onclick: async () => { try { await api('POST', `/api/uses/${u.id}/end`); route(); } catch (err) { fail(err); } } })));
   }
   for (const l of e.loans || []) {
     const qty = l.quantity !== null && l.quantity !== undefined ? ` · ${l.quantity}${e.unit ? ' ' + e.unit : ''}` : '';
@@ -412,7 +430,10 @@ async function entryView(id) {
     h('a', { class: 'btn small', href: '#/edit/' + id, text: t('edit') }),
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
-    e.kind === 'item' && !e.in_use ? h('button', { class: 'small', onclick: () => inUseDialog(e), text: t('inUseBtn') }) : null,
+    e.kind === 'item' && freeUnits(e) > 0 ? h('button', { class: 'small', onclick: () => inUseDialog(e), text: t('inUseBtn') }) : null,
+    e.kind === 'item' && freeUnits(e) > 0 ? h('button', { class: 'small', text: t('takeAlong'), onclick: async () => {
+      try { await api('POST', `/api/entries/${id}/uses`, { project: 'me', quantity: e.quantity !== null && e.quantity !== undefined ? freeUnits(e) : null }); toast(t('saved')); route(); } catch (err) { fail(err); }
+    } }) : null,
     (e.kind === 'item' || e.kind === 'box') && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
     h('button', { class: 'small', onclick: moreDialog, text: t('more') }));
   head.append(actions);
@@ -698,8 +719,9 @@ async function formView(o) {
   // new items can be marked "in use" right away, with what for
   f.inUse = h('input', { type: 'checkbox' });
   f.useNote = h('input', { autocomplete: 'off', maxlength: '200', placeholder: t('inUseNote'), 'aria-label': t('inUseNote') });
-  const useBox = h('div', {}, h('label', { class: 'check' }, f.inUse, t('inUseNow')), f.useNote);
-  const syncUse = () => { f.useNote.hidden = !f.inUse.checked; };
+  const usePick = isItem && !editing ? await projectPicker() : null;
+  const useBox = h('div', {}, h('label', { class: 'check' }, f.inUse, t('inUseNow')), usePick ? usePick.el : null, f.useNote);
+  const syncUse = () => { f.useNote.hidden = !f.inUse.checked; if (usePick) usePick.el.hidden = !f.inUse.checked; };
   f.inUse.addEventListener('change', () => { syncUse(); if (f.inUse.checked) f.useNote.focus(); });
   syncUse();
   f.direct = h('input', { type: 'checkbox', checked: !!e.direct });
@@ -864,7 +886,11 @@ async function formView(o) {
     }
     if (isItem) {
       const item = { label: f.label.value, notes: f.notes.value, code: f.code.value.trim() };
-      if (!editing && f.inUse.checked) { item.in_use = true; item.in_use_note = f.useNote.value.trim(); }
+      if (!editing && f.inUse.checked) {
+        item.in_use = true; item.in_use_note = f.useNote.value.trim();
+        const pv = usePick.value();
+        if (pv.project_id) item.in_use_project_id = pv.project_id; else if (pv.project) item.in_use_project = pv.project;
+      }
       if (f.counted.checked) item.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
       const typed = f.name.value.trim();
       if (selType && selType.name.toLowerCase() === typed.toLowerCase()) {
@@ -1055,18 +1081,129 @@ function propsEditor(initial) {
 }
 
 // ---------- in use / lend
-function inUseDialog(e) {
+// how many units of an item are free (not lent, not in use)
+function freeUnits(e) {
+  const lent = (e.loans || []).reduce((n, l) => n + (l.quantity || 1), 0);
+  const used = (e.uses || []).reduce((n, u) => n + (u.quantity || 1), 0);
+  if (e.quantity === null || e.quantity === undefined) return lent || used ? 0 : 1;
+  return e.quantity - lent - used;
+}
+
+// the built-in project shows in the UI language unless it was renamed
+function projectName(p) {
+  const n = p.project !== undefined ? p.project : p.name;
+  return p.builtin && (!n || n === 'With me / on the go') ? t('withMeProject') : n;
+}
+
+// a project select: none, the built-in one, active projects, or a new one typed inline
+async function projectPicker(preselect) {
+  const ps = await api('GET', '/api/projects').catch(() => []);
+  const sel = h('select', { 'aria-label': t('project') }, h('option', { value: '', text: '– ' + t('noProject') + ' –' }),
+    ps.map((p) => h('option', { value: String(p.id), text: projectName(p), selected: preselect === p.id })),
+    h('option', { value: 'new', text: t('newProject') }));
+  const name = h('input', { placeholder: t('projectName'), maxlength: '80', autocomplete: 'off', 'aria-label': t('projectName') });
+  name.hidden = true;
+  sel.addEventListener('change', () => { name.hidden = sel.value !== 'new'; if (!name.hidden) name.focus(); });
+  const el = h('div', { class: 'projpick' }, sel, name);
+  const value = () => (sel.value === 'new' ? { project: name.value.trim() } : sel.value ? { project_id: +sel.value } : {});
+  return { el, value };
+}
+
+async function inUseDialog(e) {
+  const pick = await projectPicker();
+  const counted = e.quantity !== null && e.quantity !== undefined;
+  const free = freeUnits(e);
+  const qty = counted ? h('input', { type: 'number', min: '1', max: String(free), value: String(free), inputmode: 'numeric', 'aria-label': t('quantity') }) : null;
   const note = h('input', { placeholder: t('inUseNote'), maxlength: '200', 'aria-label': t('inUseNote') });
-  const save = async () => { try { await api('POST', `/api/entries/${e.id}/in-use`, { in_use: true, note: note.value }); closeDialog(); route(); } catch (err) { fail(err); } };
-  note.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); save(); } });
-  openDialog(t('inUse') + ' – ' + e.name, h('div', { class: 'form' }, note, h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: save }))));
-  setTimeout(() => note.focus(), 50);
+  const save = async () => {
+    const body = Object.assign({ note: note.value }, pick.value());
+    if (qty) body.quantity = parseInt(qty.value || '0', 10);
+    try { await api('POST', `/api/entries/${e.id}/uses`, body); closeDialog(); route(); } catch (err) { fail(err); }
+  };
+  const form = h('div', { class: 'form' },
+    h('div', { class: 'field' }, h('label', { text: t('project') }), pick.el),
+    qty ? h('div', { class: 'field' }, h('label', { text: `${t('quantity')} (${free} ${t('avail')})` }), qty) : null,
+    h('div', { class: 'field' }, h('label', { text: t('lendNote') }), note),
+    h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: save })));
+  form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); save(); } });
+  openDialog(t('inUse') + ' – ' + e.name, form);
+}
+
+// ---------- projects
+function projectRow(p) {
+  const sub = [p.builtin ? t('builtinHint') : p.status === 'finished' ? t('finished') : null, p.description].filter(Boolean).join(' · ');
+  return h('a', { class: 'li' + (p.status === 'finished' ? ' off' : ''), href: '#/p/' + p.id },
+    h('span', { class: 'main' }, h('span', { class: 'name', text: projectName(p) }), sub ? h('span', { class: 'sub', text: sub }) : null),
+    h('span', { class: 'side' }, p.open ? h('span', { class: 'tag busy', text: p.open + ' ' + t('inUse') }) : null));
+}
+
+async function projectsView(all) {
+  const ps = await api('GET', '/api/projects' + (all ? '?all=1' : ''));
+  const name = h('input', { placeholder: t('projectName'), maxlength: '80', autocomplete: 'off', 'aria-label': t('projectName') });
+  name.classList.add('spacer');
+  const add = async () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    try { const p = await api('POST', '/api/projects', { name: name.value }); location.hash = '#/p/' + p.id; } catch (err) { fail(err); }
+  };
+  name.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+  render(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('projects') }), h('span', { class: 'spacer' }),
+    h('a', { class: 'btn small ghost', href: all ? '#/projects' : '#/projects?all=1', text: all ? t('active') : t('showFinished') })),
+  h('div', { class: 'list' }, ps.map(projectRow)),
+  h('div', { class: 'panel-foot' }, name, h('button', { class: 'primary small', text: t('newProject').replace('…', '').replace('+ ', ''), onclick: add }))));
+}
+
+async function projectView(id) {
+  const p = await api('GET', '/api/projects/' + id);
+  document.title = projectName(p) + ' – ' + document.body.dataset.title;
+  const head = h('div', { class: 'ehead' }, h('div', { class: 'crumbs' }, h('a', { href: '#/projects', text: t('projects') })),
+    h('div', { class: 'title' }, h('h2', { text: projectName(p) }), h('span', { class: 'badge', text: p.status === 'finished' ? t('finished') : t('project') })));
+  if (p.builtin) head.append(h('p', { class: 'desc', text: t('builtinHint') }));
+  if (p.description) head.append(h('p', { class: 'desc', text: p.description }));
+  const editDialog = () => {
+    const n = h('input', { value: p.name, maxlength: '80', 'aria-label': t('projectName') });
+    const d = h('textarea', { rows: '3', 'aria-label': t('descriptionOpt') }); d.value = p.description || '';
+    openDialog(t('edit'), h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', { text: t('projectName') }), n),
+      h('div', { class: 'field' }, h('label', { text: t('descriptionOpt') }), d),
+      h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: async () => {
+        try { await api('PATCH', '/api/projects/' + id, { name: n.value, description: d.value }); closeDialog(); route(); } catch (err) { fail(err); }
+      } }))));
+  };
+  const finish = () => openDialog(t('finishProject') + ' – ' + projectName(p), h('div', {}, h('p', { class: 'muted', text: t('finishQ') }),
+    h('div', { class: 'morelist' },
+      h('button', { class: 'block primary', text: t('finishRelease'), onclick: async () => { try { await api('POST', `/api/projects/${id}/finish`, { release: true }); closeDialog(); route(); } catch (err) { fail(err); } } }),
+      h('button', { class: 'block', text: t('finishKeep'), onclick: async () => { try { await api('POST', `/api/projects/${id}/finish`, { release: false }); closeDialog(); route(); } catch (err) { fail(err); } } }))));
+  head.append(h('div', { class: 'actions' },
+    h('button', { class: 'small', text: t('edit'), onclick: editDialog }),
+    !p.builtin && p.status === 'active' ? h('button', { class: 'small', text: t('finishProject'), onclick: finish }) : null,
+    p.status === 'finished' ? h('button', { class: 'small', text: t('reopen'), onclick: async () => { try { await api('PATCH', '/api/projects/' + id, { status: 'active' }); route(); } catch (err) { fail(err); } } }) : null,
+    h('span', { class: 'spacer' }),
+    !p.builtin && !p.open && !p.past ? h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
+      if (!confirm(t('confirmDel'))) return;
+      try { await api('DELETE', '/api/projects/' + id); location.hash = '#/projects'; } catch (err) { fail(err); }
+    } }) : null));
+  const useRow = (u, open) => {
+    const row = entryRow(u.entry, { showPath: true });
+    const bits = [u.quantity !== null && u.quantity !== undefined ? u.quantity + '×' : null, t('sinceW') + ' ' + fmtDate(u.since), u.ended ? '→ ' + fmtDate(u.ended) : null, u.note].filter(Boolean).join(' · ');
+    row.querySelector('.main').append(h('span', { class: 'sub', text: bits }));
+    if (open) {
+      row.querySelector('.side').prepend(h('button', { class: 'small ghost', text: t('endUse'), onclick: async (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        try { await api('POST', `/api/uses/${u.id}/end`); route(); } catch (err) { fail(err); }
+      } }));
+    }
+    return row;
+  };
+  const now = h('div', { class: 'list' }, p.uses.map((u) => useRow(u, true)));
+  if (!p.uses.length) now.append(h('div', { class: 'empty-li', text: t('nothingUsed') }));
+  const kids = [h('section', { class: 'panel' }, head), panel(h('div', { class: 'panel-head' }, h('h3', { text: t('usedNow') }), h('span', { class: 'meta', text: String(p.uses.length) })), now)];
+  if (p.was.length) kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('usedBefore') }), h('span', { class: 'meta', text: String(p.was.length) })), h('div', { class: 'list' }, p.was.map((u) => useRow(u, false)))));
+  render(...kids);
 }
 
 async function lendDialog(e) {
   const holders = await api('GET', '/api/holders').catch(() => []);
   const who = h('input', { placeholder: t('lendTo'), list: 'holders', autocomplete: 'off', maxlength: '80', 'aria-label': t('lendTo') });
-  const meBtn = h('button', { class: 'small', type: 'button', text: t('me'), onclick: () => { who.value = t('me'); } });
+
   const lentNow = (e.loans || []).reduce((n, l) => n + (l.quantity || 0), 0);
   const counted = e.quantity !== null && e.quantity !== undefined;
   const qty = counted ? h('input', { type: 'number', min: '1', max: String(e.quantity - lentNow), value: String(e.quantity - lentNow), inputmode: 'numeric', 'aria-label': t('quantity') }) : null;
@@ -1079,7 +1216,7 @@ async function lendDialog(e) {
     try { await api('POST', `/api/entries/${e.id}/loans`, body); closeDialog(); toast(t('saved')); route(); } catch (err) { fail(err); }
   };
   const form = h('div', { class: 'form' },
-    h('div', { class: 'field' }, h('label', { text: t('lendTo') }), h('div', { class: 'row' }, who, meBtn), h('datalist', { id: 'holders' }, holders.map((x) => h('option', { value: x })))),
+    h('div', { class: 'field' }, h('label', { text: t('lendTo') }), h('div', { class: 'row' }, who), h('datalist', { id: 'holders' }, holders.map((x) => h('option', { value: x })))),
     qty ? h('div', { class: 'field' }, h('label', { text: `${t('quantity')} (${e.quantity - lentNow} ${t('avail')})` }), qty) : null,
     h('div', { class: 'field' }, h('label', { text: t('dueDate') }), due),
     h('div', { class: 'field' }, h('label', { text: t('lendNote') }), note),

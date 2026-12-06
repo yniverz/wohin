@@ -275,7 +275,7 @@ func TestAPITokens(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(body), &lst)
-	if len(lst.Result.Tools) != 13 {
+	if len(lst.Result.Tools) != 15 {
 		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
 	}
 	for _, tl := range lst.Result.Tools {
@@ -318,6 +318,7 @@ func TestAPITokens(t *testing.T) {
 	if !strings.Contains(body, "read-only") {
 		t.Fatal("lend with read token", body)
 	}
+	call(rw, `{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"set_in_use","arguments":{"entry":"4","in_use":false}}}`) // in use and lent exclude each other
 	_, body = call(rw, `{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"lend","arguments":{"entry":"4","to":"Max","due":"2099-01-01"}}}`)
 	if !strings.Contains(body, "loan_id") {
 		t.Fatal("lend", body)
@@ -353,6 +354,26 @@ func TestAPITokens(t *testing.T) {
 	}
 	if r, b := do(t, ts, req{path: "/api/types?q=raspbery", user: me}); r.StatusCode != 200 || !strings.Contains(b, "Raspberry Pi 5") {
 		t.Fatal("api types", b)
+	}
+	// projects: use for a new project, see it from the project side; lending to "me" = the built-in project
+	_, body = call(rw, `{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"add_entry","arguments":{"kind":"item","type":"Soldering iron","parent":"2"}}}`)
+	_, body = call(rw, `{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"set_in_use","arguments":{"entry":"8","in_use":true,"project":"Synth build","note":"bench"}}}`)
+	if strings.Contains(body, `"isError":true`) {
+		// entries are resolved by id or code, not name – find the id
+		_, sb := call(ro, `{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"search_inventory","arguments":{"query":"soldering"}}}`)
+		t.Fatal("set_in_use by name is not supported; search said:", sb)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"get_project","arguments":{"project":"synth build"}}}`)
+	if !strings.Contains(body, "Soldering iron") || !strings.Contains(body, "in_use_now") {
+		t.Fatal("get_project", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
+	if !strings.Contains(body, "Synth build") || !strings.Contains(body, `\"builtin\": true`) {
+		t.Fatal("list_projects", body)
+	}
+	_, body = call(ro, `{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"finish_project","arguments":{"project":"synth build"}}}`)
+	if !strings.Contains(body, "read-only") {
+		t.Fatal("finish_project with read token", body)
 	}
 	_, body = do(t, ts, req{path: "/api/entries/3", user: me})
 	if !strings.Contains(body, `"actor":"token:agent write"`) {

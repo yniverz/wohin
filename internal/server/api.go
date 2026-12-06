@@ -371,6 +371,134 @@ func (s *Server) revokeClient(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// ---- uses and projects
+
+func (s *Server) startUse(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body store.UseRequest
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	u, err := s.st.StartUse(id, body, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) endUse(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	u, err := s.st.EndUse(id, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
+	out, err := s.st.Projects(r.URL.Query().Get("all") == "1")
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	p, err := s.st.CreateProject(body.Name, body.Description)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	p, err := s.st.GetProject(id)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, p)
+}
+
+func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body store.ProjectPatch
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	p, err := s.st.UpdateProject(id, body)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, p)
+}
+
+func (s *Server) finishProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		Release bool `json:"release"`
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	p, err := s.st.FinishProject(id, body.Release, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, p)
+}
+
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	if err := s.st.DeleteProject(id); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 // ---- types
 
 func (s *Server) listTypes(w http.ResponseWriter, r *http.Request) {

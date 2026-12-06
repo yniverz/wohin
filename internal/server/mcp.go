@@ -44,11 +44,14 @@ to the port they need ("laptop USB-C socket" → "monitor HDMI socket"); what_fi
 ports (list_standards shows the known names; new names are learned). Check voltages, power, lengths etc. in the
 properties yourself – the port model only knows standard and side.
 
-In use and lent: an item can be marked "in use" (installed or running somewhere – it stays at its place, but the user
-may not want to take it) and items/boxes can be lent out (to someone, or checked out by the user themself: holder,
-optional quantity for counted things, optional due date). Search results, get_entry and find_connection show this
-– still suggest such things when they are the only or best option, but say they are in use or lent and to whom.
-Use set_in_use, lend and return_item when the user tells you; list_loans shows everything that is out, overdue first.
+In use, projects and loans: an item (or part of a counted item) can be "in use" – installed, running, used for
+something – for a project or without one; it stays at its place. Projects are labels (name, description, active or
+finished) that answer "what did I use for X" (get_project: what is used for it now and what was used before). One
+project is built in and always there: "with me / on the go" – use it (project "me") when the user just takes something
+along, instead of inventing a project. Items/boxes can be lent to other people (holder, quantity, due date); lending
+to "me" is the same as taking it along (a use of the built-in project). Search results, get_entry and find_connection
+show all this – still suggest such things when they are the only or best option, but say they are in use or lent.
+Use set_in_use (with project), lend and return_item when the user tells you; list_loans / list_projects show what is out.
 
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
@@ -110,10 +113,11 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"name": str, "category": str, "tags": map[string]any{"type": "array", "items": str}}, "name")},
 	{"name": "add_entry", "description": "Add a site, place, box or item. Everything except a site needs a parent: a place goes directly into a site, a box into a place or box, an item into a place or box. Items: give type (an existing type's id or name – reused – or a new name, then the shared fields describe the new type) and optionally label. Only after the user agreed to the place.",
 		"inputSchema": obj(withFields(map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"site", "place", "box", "item"}}, "parent": ref,
-			"type":        map[string]any{"type": "string", "description": "items: type id or name (existing types are reused, new names create a type)"},
-			"label":       map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""},
-			"in_use":      map[string]any{"type": "boolean", "description": "items: mark it in use right away (installed/running somewhere), like set_in_use"},
-			"in_use_note": map[string]any{"type": "string", "description": "items, with in_use: what it is used for"}}), "kind")},
+			"type":           map[string]any{"type": "string", "description": "items: type id or name (existing types are reused, new names create a type)"},
+			"label":          map[string]any{"type": "string", "description": "items: what tells this one apart, e.g. \"home server\""},
+			"in_use":         map[string]any{"type": "boolean", "description": "items: mark it in use right away (installed/running somewhere), like set_in_use"},
+			"in_use_note":    map[string]any{"type": "string", "description": "items, with in_use: details"},
+			"in_use_project": map[string]any{"type": "string", "description": "items, with in_use: project id or name (new names create one; \"me\" = with me / on the go)"}}), "kind")},
 	{"name": "update_entry", "description": "Change fields of an entry (only the given ones). For items, name/category/tags/description/unit/properties/ports belong to the type and change for all its items; label, quantity, code, notes are the item's own; type switches the item to another (or a new) type. properties replaces all properties; code \"\" removes the code.",
 		"inputSchema": obj(withFields(map[string]any{"entry": ref, "kind": map[string]any{"type": "string", "enum": []string{"place", "box", "item"}},
 			"type": map[string]any{"type": "string", "description": "items: switch to this type (id or name)"}, "label": str}), "entry")},
@@ -140,9 +144,19 @@ var tools = []map[string]any{
 		"inputSchema": obj(map[string]any{"entry": ref, "standard": str, "side": sideSchema})},
 	{"name": "list_standards", "description": "Known port standards (name, family, aliases), most used first; optional text filter.",
 		"inputSchema": obj(map[string]any{"query": str})},
-	{"name": "set_in_use", "description": "Mark an item as in use (installed/running somewhere – it stays at its place) or no longer in use. note: what it is used for.",
-		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "note": str}, "entry", "in_use")},
-	{"name": "lend", "description": "Record that an item or box is out with someone – lent to a friend, or checked out by the user (to: \"me\" or their name). Counted things can be lent in parts (quantity; default: all that is available). due: optional return date YYYY-MM-DD.",
+	{"name": "set_in_use", "description": "Mark an item as in use – for a project (id or name; a new name creates the project; \"me\" = the built-in \"with me / on the go\") or without one – or no longer in use. Counted things can be used in parts (quantity; default: all that is available); several uses at once are fine. in_use=false ends all its uses, or only use_id. note: details.",
+		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "project": str, "quantity": integer, "note": str, "use_id": integer}, "entry", "in_use")},
+	{"name": "list_projects", "description": "Projects (the built-in \"with me / on the go\" first, then active ones; finished ones with include_finished) with how many things are in use for each.",
+		"inputSchema": obj(map[string]any{"include_finished": map[string]any{"type": "boolean"}})},
+	{"name": "get_project", "description": "What is used for a project: the items in use for it now (with their places) and what was used for it before. project: id or name (\"me\" = with me / on the go).",
+		"inputSchema": obj(map[string]any{"project": str}, "project")},
+	{"name": "create_project", "description": "Create a project (a label for things in use).",
+		"inputSchema": obj(map[string]any{"name": str, "description": str}, "name")},
+	{"name": "update_project", "description": "Rename or describe a project, or set status active/finished (finishing here keeps its items in use – use finish_project to end them).",
+		"inputSchema": obj(map[string]any{"project": str, "name": str, "description": str, "status": map[string]any{"type": "string", "enum": []string{"active", "finished"}}}, "project")},
+	{"name": "finish_project", "description": "Finish a project; release_items=true also ends its uses (its items are no longer in use). It stays in the history. Ask the user whether the items go back to not in use.",
+		"inputSchema": obj(map[string]any{"project": str, "release_items": map[string]any{"type": "boolean"}}, "project")},
+	{"name": "lend", "description": "Record that an item or box is lent to someone (to: their name). to \"me\" = the user takes it along: recorded as in use for the built-in \"with me / on the go\" project. Counted things can be lent in parts (quantity; default: all that is available). due: optional return date YYYY-MM-DD.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": str, "quantity": integer, "due": map[string]any{"type": "string", "description": "YYYY-MM-DD"}, "note": str}, "entry", "to")},
 	{"name": "return_item", "description": "Mark a loan as returned: give the entry (if it has exactly one open loan) or the loan id from get_entry/list_loans.",
 		"inputSchema": obj(map[string]any{"entry": ref, "loan_id": integer})},
@@ -159,7 +173,7 @@ var readTools = map[string]bool{
 	"search_inventory": true, "get_entry": true, "list_children": true, "list_locations": true,
 	"suggest_location": true, "get_photos": true, "recent_changes": true,
 	"find_connection": true, "what_fits": true, "list_standards": true, "list_loans": true,
-	"search_types": true, "get_type": true,
+	"search_types": true, "get_type": true, "list_projects": true, "get_project": true,
 }
 
 // toolsFor returns the tools a caller with this scope may use.
@@ -398,6 +412,22 @@ func (a args) props() ([]store.Prop, bool) {
 	return nil, false
 }
 
+// projectRef resolves a project by id or (normalised) name ("me"/"with me" = the built-in one).
+func (s *Server) projectRef(v string) (int64, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	var id int64
+	if _, err := fmt.Sscan(v, &id); err == nil && id > 0 && strings.Trim(v, "0123456789") == "" {
+		if _, err := s.st.GetProject(id); err == nil {
+			return id, true
+		}
+	}
+	id, err := s.st.ProjectByName(v)
+	return id, err == nil
+}
+
 // typeRef resolves a type by id or (normalised) name.
 func (s *Server) typeRef(v string) (int64, bool) {
 	v = strings.TrimSpace(v)
@@ -486,7 +516,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "type_id": f.TypeID, "label": f.Label, "code": f.Code, "extra_codes": aliases,
 			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
 			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
-			"in_use": f.InUse, "in_use_note": f.UseNote, "open_loans": f.Loans,
+			"in_use": f.InUse, "in_use_note": f.UseNote, "uses": f.Uses, "open_loans": f.Loans,
 			"contains": children, "history": hist}), nil
 	case "list_children":
 		var parent *int64
@@ -558,6 +588,13 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		e.Label, _ = a.str("label")
 		e.InUse, _ = a["in_use"].(bool)
 		e.UseNote, _ = a.str("in_use_note")
+		if pv, ok := a.str("in_use_project"); ok && strings.TrimSpace(pv) != "" {
+			if pid, ok := s.projectRef(pv); ok {
+				e.UseProjectID = &pid
+			} else {
+				e.UseProject = pv
+			}
+		}
 		if tv, ok := a.str("type"); ok && strings.TrimSpace(tv) != "" {
 			if tid, ok := s.typeRef(tv); ok {
 				e.TypeID = &tid
@@ -774,6 +811,36 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		on, _ := a["in_use"].(bool)
 		note, _ := a.str("note")
+		pv, hasProject := a.str("project")
+		q, hasQty := a.num("quantity")
+		if on && (hasProject && strings.TrimSpace(pv) != "" || hasQty) {
+			req := store.UseRequest{Note: note}
+			if pid, ok := s.projectRef(pv); ok {
+				req.ProjectID = &pid
+			} else {
+				req.Project = pv
+			}
+			if hasQty {
+				req.Quantity = &q
+			}
+			u, err := s.st.StartUse(id, req, who)
+			if err != nil {
+				return nil, err
+			}
+			msg := "now in use"
+			if u.Project != "" {
+				msg += " for " + u.Project
+			}
+			return textResult(fmt.Sprintf("%s (use_id %d)", msg, u.ID), false), nil
+		}
+		if !on {
+			if uid, ok := a.num("use_id"); ok && uid > 0 {
+				if _, err := s.st.EndUse(uid, who); err != nil {
+					return nil, err
+				}
+				return textResult("that use has ended", false), nil
+			}
+		}
 		e, err := s.st.SetInUse(id, on, note, who)
 		if err != nil {
 			return nil, err
@@ -797,6 +864,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		l, err := s.st.Lend(id, req, who)
 		if err != nil {
 			return nil, err
+		}
+		if l.UseID != 0 {
+			return textResult(fmt.Sprintf("recorded as taken along – in use for the built-in \"with me\" project (use_id %d)", l.UseID), false), nil
 		}
 		return jsonResult(map[string]any{"loan_id": l.ID, "to": l.Holder, "quantity": l.Quantity, "due": l.Due}), nil
 	case "return_item":
@@ -921,6 +991,89 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			return nil, err
 		}
 		return textResult(fmt.Sprintf("type %q updated (for all its items)", t.Name), false), nil
+	case "list_projects":
+		all, _ := a["include_finished"].(bool)
+		ps, err := s.st.Projects(all)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(ps), nil
+	case "get_project":
+		pv, _ := a.str("project")
+		pid, ok := s.projectRef(pv)
+		if !ok {
+			return nil, &store.UserError{Msg: fmt.Sprintf("no project %q", pv)}
+		}
+		p, err := s.st.GetProject(pid)
+		if err != nil {
+			return nil, err
+		}
+		type row struct {
+			UseID    int64      `json:"use_id"`
+			Item     mcpSummary `json:"item"`
+			Quantity *int64     `json:"quantity,omitempty"`
+			Since    string     `json:"since"`
+			Ended    string     `json:"ended,omitempty"`
+			Note     string     `json:"note,omitempty"`
+		}
+		conv := func(us []store.Use) []row {
+			out := []row{}
+			for _, u := range us {
+				r := row{UseID: u.ID, Item: summarize(*u.Entry), Quantity: u.Quantity, Since: time.Unix(u.Since, 0).Format("2006-01-02"), Note: u.Note}
+				if u.Ended != 0 {
+					r.Ended = time.Unix(u.Ended, 0).Format("2006-01-02")
+				}
+				out = append(out, r)
+			}
+			return out
+		}
+		return jsonResult(map[string]any{"project_id": p.ID, "name": p.Name, "description": p.Description, "status": p.Status,
+			"builtin": p.Builtin, "in_use_now": conv(p.Uses), "used_before": conv(p.Was)}), nil
+	case "create_project":
+		n, _ := a.str("name")
+		d, _ := a.str("description")
+		p, err := s.st.CreateProject(n, d)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(map[string]any{"project_id": p.ID, "name": p.Name}), nil
+	case "update_project":
+		pv, _ := a.str("project")
+		pid, ok := s.projectRef(pv)
+		if !ok {
+			return nil, &store.UserError{Msg: fmt.Sprintf("no project %q", pv)}
+		}
+		var pp store.ProjectPatch
+		if v, ok := a.str("name"); ok {
+			pp.Name = &v
+		}
+		if v, ok := a.str("description"); ok {
+			pp.Description = &v
+		}
+		if v, ok := a.str("status"); ok {
+			pp.Status = &v
+		}
+		p, err := s.st.UpdateProject(pid, pp)
+		if err != nil {
+			return nil, err
+		}
+		return textResult(fmt.Sprintf("project %q updated (%s)", p.Name, p.Status), false), nil
+	case "finish_project":
+		pv, _ := a.str("project")
+		pid, ok := s.projectRef(pv)
+		if !ok {
+			return nil, &store.UserError{Msg: fmt.Sprintf("no project %q", pv)}
+		}
+		rel, _ := a["release_items"].(bool)
+		p, err := s.st.FinishProject(pid, rel, who)
+		if err != nil {
+			return nil, err
+		}
+		msg := fmt.Sprintf("project %q finished", p.Name)
+		if rel {
+			msg += " – its items are no longer in use"
+		}
+		return textResult(msg, false), nil
 	case "list_standards":
 		q, _ := a.str("query")
 		sts, err := s.st.Standards(q)

@@ -67,6 +67,7 @@ type Summary struct {
 	InUse    bool       `json:"in_use,omitempty"`
 	UseNote  string     `json:"in_use_note,omitempty"`
 	Lent     int64      `json:"lent,omitempty"`    // units out on open loans (1 for a single thing)
+	Used     int64      `json:"used,omitempty"`    // units in use (1 for a single thing)
 	LentTo   string     `json:"lent_to,omitempty"` // holder of the oldest open loan
 	Due      string     `json:"due,omitempty"`     // earliest due date of the open loans (YYYY-MM-DD)
 	Overdue  bool       `json:"overdue,omitempty"`
@@ -104,6 +105,7 @@ type Full struct {
 	Path     []PathPart `json:"path"`
 	Children []Summary  `json:"children"`
 	Photos   []Photo    `json:"photos"`
+	Uses     []Use      `json:"uses"`  // open uses (in use, per project)
 	Loans    []Loan     `json:"loans"` // open loans
 	Aliases  []Alias    `json:"aliases"`
 	History  []Event    `json:"history"`
@@ -399,7 +401,9 @@ func addEvent(q queryer, at int64, id int64, name, action, detail, actor string)
 // (boxes get one by default).
 type NewEntry struct {
 	Entry
-	AutoCode *bool `json:"auto_code"`
+	AutoCode     *bool  `json:"auto_code"`
+	UseProjectID *int64 `json:"in_use_project_id"` // with in_use: the project (id) …
+	UseProject   string `json:"in_use_project"`    // … or its name (new names create one; "me" = the built-in one)
 }
 
 // Create adds an entry.
@@ -480,21 +484,10 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		}
 		e.TypeID, e.Label, e.Ports = nil, "", []Port{}
 	}
-	// "in use" can be set right away (same as SetInUse afterwards)
-	var inUse, useSince any = 0, nil
-	e.UseNote = strings.TrimSpace(e.UseNote)
-	if !e.InUse {
-		e.UseNote = ""
-	} else {
-		if err := limitText("in-use note", e.UseNote, 200); err != nil {
-			return e, err
-		}
-		inUse, useSince, e.UseSince = 1, now, now
-	}
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label, in_use, in_use_note, in_use_since)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category,
-		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label, inUse, e.UseNote, useSince)
+		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label)
 	if err != nil {
 		return e, err
 	}
@@ -509,14 +502,13 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 	if err := addEvent(tx, now, e.ID, e.Name, "created", detail, actor); err != nil {
 		return e, err
 	}
+	// "in use" right away (same as StartUse afterwards), optionally for a project
 	if e.InUse {
-		d := "in use"
-		if e.UseNote != "" {
-			d += ": " + e.UseNote
-		}
-		if err := addEvent(tx, now, e.ID, e.Name, "in_use", d, actor); err != nil {
+		u, err := s.startUse(tx, e.ID, UseRequest{ProjectID: n.UseProjectID, Project: n.UseProject, Note: e.UseNote}, actor)
+		if err != nil {
 			return e, err
 		}
+		e.UseNote, e.UseSince = u.Note, u.Since
 	}
 	return e, tx.Commit()
 }
@@ -721,7 +713,7 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		}
 	}
 	if e.Kind != KindItem && old.InUse { // only items can be in use
-		if _, err := tx.Exec(`UPDATE entries SET in_use = 0, in_use_note = '', in_use_since = NULL WHERE id = ?`, id); err != nil {
+		if err := s.endAllUses(tx, id, actor); err != nil {
 			return e, err
 		}
 	}
@@ -959,6 +951,7 @@ const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.q
 	COALESCE((SELECT SUM(COALESCE(l.quantity, 1)) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL), 0),
 	COALESCE((SELECT l.holder FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL ORDER BY l.since, l.id LIMIT 1), ''),
 	COALESCE((SELECT MIN(l.due) FROM loans l WHERE l.entry_id = e.id AND l.returned IS NULL AND l.due != ''), ''),
+	COALESCE((SELECT SUM(COALESCE(u.quantity, 1)) FROM uses u WHERE u.entry_id = e.id AND u.ended IS NULL), 0),
 	(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id),
 	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), '')`
 
@@ -966,7 +959,7 @@ func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, err
 	var x Summary
 	var qty sql.NullInt64
 	var inUse, direct int
-	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Label, &x.TypeID, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due,
+	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Label, &x.TypeID, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due, &x.Used,
 		&x.Children, &x.Thumb}, extra...)
 	err := sc.Scan(dest...)
 	x.InUse, x.Direct = inUse == 1, direct == 1
@@ -1071,6 +1064,9 @@ func (s *Store) GetFull(id int64) (Full, error) {
 		return f, err
 	}
 	if f.Loans, err = s.EntryLoans(id); err != nil {
+		return f, err
+	}
+	if f.Uses, err = s.EntryUses(id); err != nil {
 		return f, err
 	}
 	if f.History, err = s.History(id, 30); err != nil {

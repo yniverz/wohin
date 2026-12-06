@@ -365,6 +365,13 @@ func TestInUseAndLoans(t *testing.T) {
 			t.Fatalf("summary %+v", k)
 		}
 	}
+	// a thing in use can't be lent at the same time
+	if _, err := s.Lend(pi.ID, LendRequest{Holder: "Max"}, "t"); err == nil {
+		t.Fatal("lent while in use")
+	}
+	if _, err := s.SetInUse(pi.ID, false, "", "t"); err != nil {
+		t.Fatal(err)
+	}
 	// single thing: one loan at a time, no parts
 	l, err := s.Lend(pi.ID, LendRequest{Holder: "Max", Due: "2000-01-01"}, "t")
 	if err != nil || l.Quantity != nil {
@@ -373,10 +380,10 @@ func TestInUseAndLoans(t *testing.T) {
 	if _, err := s.Lend(pi.ID, LendRequest{Holder: "Eve"}, "t"); err == nil {
 		t.Fatal("lent twice")
 	}
-	// counted: parts, never more than available
+	// counted: parts, never more than available; lending to "me" is taking it along = a use of the built-in project
 	four := int64(4)
-	if _, err := s.Lend(aa.ID, LendRequest{Holder: "me", Quantity: &four}, "t"); err != nil {
-		t.Fatal(err)
+	if l, err := s.Lend(aa.ID, LendRequest{Holder: "me", Quantity: &four}, "t"); err != nil || l.UseID == 0 {
+		t.Fatal(l, err)
 	}
 	five := int64(5)
 	if _, err := s.Lend(aa.ID, LendRequest{Holder: "Eve", Quantity: &five}, "t"); err == nil {
@@ -390,16 +397,16 @@ func TestInUseAndLoans(t *testing.T) {
 		t.Fatal("bad date or nothing left accepted")
 	}
 	open, _ := s.OpenLoans()
-	if len(open) != 3 || open[0].Entry.Name != "Raspberry Pi" || !open[0].Overdue {
+	if len(open) != 2 || open[0].Entry.Name != "Raspberry Pi" || !open[0].Overdue {
 		t.Fatalf("open loans %+v", open)
 	}
 	full, _ := s.GetFull(aa.ID)
-	if len(full.Loans) != 2 {
-		t.Fatalf("entry loans %+v", full.Loans)
+	if len(full.Loans) != 1 || len(full.Uses) != 1 || !full.Uses[0].Builtin || *full.Uses[0].Quantity != 4 {
+		t.Fatalf("entry loans %+v uses %+v", full.Loans, full.Uses)
 	}
 	sum, _ := s.summaryWithPath(tree{}, aa.ID)
-	if sum.Lent != 8 || sum.LentTo != "me" {
-		t.Fatalf("summary lent %+v", sum)
+	if sum.Lent != 4 || sum.Used != 4 || sum.LentTo != "Eve" || !sum.InUse {
+		t.Fatalf("summary %+v", sum)
 	}
 	if _, err := s.ReturnLoan(l.ID, "t"); err != nil {
 		t.Fatal(err)
@@ -410,7 +417,7 @@ func TestInUseAndLoans(t *testing.T) {
 	if h, _ := s.History(pi.ID, 10); h[0].Action != "returned" {
 		t.Fatalf("history %+v", h)
 	}
-	if hs, _ := s.Holders(); len(hs) != 3 {
+	if hs, _ := s.Holders(); len(hs) != 2 { // "me" is no loan any more
 		t.Fatalf("holders %v", hs)
 	}
 }
@@ -547,4 +554,114 @@ func TestTypes(t *testing.T) {
 	// connections use the type's ports for every instance
 	conns, _ := s.FindConnection(Endpoint{"Micro-HDMI", SidePlug}, Endpoint{"Micro-HDMI", SidePlug}, ConnectOptions{})
 	_ = conns // no cables yet – just must not fail
+}
+
+func TestProjects(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Room", &home.ID, nil)
+	pi := mk(t, s, KindItem, "Raspberry Pi", &room.ID, nil)
+	cable := mk(t, s, KindItem, "HDMI cable", &room.ID, func(e *Entry) { e.Quantity = ptr(5) })
+	// the built-in project is always there and listed first
+	ps, _ := s.Projects(false)
+	if len(ps) != 1 || !ps[0].Builtin {
+		t.Fatalf("projects %+v", ps)
+	}
+	def := ps[0].ID
+	// a new project by name, inline
+	u, err := s.StartUse(pi.ID, UseRequest{Project: "Media center", Note: "living room"}, "t")
+	if err != nil || u.ProjectID == nil || u.Project != "Media center" {
+		t.Fatal(u, err)
+	}
+	two := int64(2)
+	if _, err := s.StartUse(cable.ID, UseRequest{ProjectID: u.ProjectID, Quantity: &two}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartUse(cable.ID, UseRequest{Project: "with me", Quantity: &two}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartUse(cable.ID, UseRequest{Project: "Other", Quantity: &two}, "t"); err == nil {
+		t.Fatal("used more than available")
+	}
+	if e, _ := s.Get(pi.ID); !e.InUse || e.UseNote != "Media center – living room" {
+		t.Fatalf("cache %+v", e)
+	}
+	mc, err := s.GetProject(*u.ProjectID)
+	if err != nil || len(mc.Uses) != 2 || mc.Uses[0].Entry == nil || len(mc.Uses[0].Entry.Path) != 2 {
+		t.Fatalf("project %+v %v", mc, err)
+	}
+	if dp, _ := s.GetProject(def); len(dp.Uses) != 1 || *dp.Uses[0].Quantity != 2 {
+		t.Fatalf("default project %+v", dp)
+	}
+	// renaming the project updates the items' in-use text
+	nn := "Home cinema"
+	if _, err := s.UpdateProject(*u.ProjectID, ProjectPatch{Name: &nn}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := s.Get(pi.ID); e.UseNote != "Home cinema – living room" {
+		t.Fatalf("renamed cache %+v", e)
+	}
+	// finishing with release ends its uses but keeps them as history
+	if _, err := s.FinishProject(*u.ProjectID, true, "t"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := s.Get(pi.ID); e.InUse {
+		t.Fatal("still in use after finish+release")
+	}
+	mc, _ = s.GetProject(*u.ProjectID)
+	if mc.Status != ProjectFinished || len(mc.Uses) != 0 || len(mc.Was) != 2 {
+		t.Fatalf("finished %+v", mc)
+	}
+	if _, err := s.StartUse(pi.ID, UseRequest{ProjectID: u.ProjectID}, "t"); err == nil {
+		t.Fatal("used for a finished project")
+	}
+	if err := s.DeleteProject(*u.ProjectID); err == nil {
+		t.Fatal("deleted a project with history")
+	}
+	if _, err := s.FinishProject(def, false, "t"); err == nil {
+		t.Fatal("finished the built-in project")
+	}
+	if err := s.DeleteProject(def); err == nil {
+		t.Fatal("deleted the built-in project")
+	}
+	// add an item in use for a project in one go
+	it, err := s.Create(NewEntry{Entry: Entry{Kind: KindItem, Name: "Drill", ParentID: &room.ID, InUse: true, UseNote: "shelf"}, UseProject: "Kitchen"}, "t")
+	if err != nil || !it.InUse {
+		t.Fatal(it, err)
+	}
+	if id, _ := s.ProjectByName("kitchen"); id == 0 {
+		t.Fatal("project not created inline")
+	}
+}
+
+func TestUsesMigration(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	room := mk(t, s, KindPlace, "Room", &home.ID, nil)
+	pi := mk(t, s, KindItem, "Pi", &room.ID, nil)
+	aa := mk(t, s, KindItem, "AA", &room.ID, func(e *Entry) { e.Quantity = ptr(8) })
+	// simulate an old database: flag + loan to oneself, no uses, migration not yet run
+	_, _ = s.db.Exec(`DELETE FROM uses`)
+	_, _ = s.db.Exec(`DELETE FROM meta WHERE key = 'uses_v1'`)
+	_, _ = s.db.Exec(`UPDATE entries SET in_use = 1, in_use_note = 'server', in_use_since = 5 WHERE id = ?`, pi.ID)
+	_, _ = s.db.Exec(`INSERT INTO loans(entry_id, holder, quantity, since, due) VALUES (?, 'ich', 3, 7, '2030-01-01')`, aa.ID)
+	s.Close()
+	s, err = Open(Config{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if us, _ := s.EntryUses(pi.ID); len(us) != 1 || us[0].Note != "server" || us[0].ProjectID != nil {
+		t.Fatalf("flag not migrated: %+v", us)
+	}
+	if us, _ := s.EntryUses(aa.ID); len(us) != 1 || !us[0].Builtin || *us[0].Quantity != 3 {
+		t.Fatalf("loan to me not migrated: %+v", us)
+	}
+	if ls, _ := s.EntryLoans(aa.ID); len(ls) != 0 {
+		t.Fatalf("loan still open: %+v", ls)
+	}
 }
