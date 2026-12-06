@@ -171,6 +171,35 @@ func (s *Server) refTo(id int64, code string) (int64, error) {
 	return id, nil
 }
 
+// moveQuantity moves part of a counted item to another place (merging into a matching entry there).
+func (s *Server) moveQuantity(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok {
+		s.writeErr(w, store.ErrNotFound)
+		return
+	}
+	var body struct {
+		store.MoveQtyRequest
+		Code string `json:"code"` // alternatively: the target's code
+	}
+	if err := decode(r, &body); err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	to, err := s.refTo(body.To, body.Code)
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	body.To = to
+	res, err := s.st.MoveQuantity(id, body.MoveQtyRequest, actor(r))
+	if err != nil {
+		s.writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // attach makes the entry an accessory of another item (or puts it back with it).
 func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")

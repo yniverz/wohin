@@ -1022,3 +1022,69 @@ func TestNestedAccessories(t *testing.T) {
 	}
 	t.Fatal("no depth limit")
 }
+
+func TestMoveQuantity(t *testing.T) {
+	s := open(t)
+	home := mk(t, s, KindSite, "Home", nil, nil)
+	office := mk(t, s, KindPlace, "Office", &home.ID, nil)
+	living := mk(t, s, KindPlace, "Living room", &home.ID, nil)
+	box := mk(t, s, KindBox, "Box 4", &office.ID, nil)
+	plugs := mk(t, s, KindItem, "Smart plug", &box.ID, func(e *Entry) { e.Quantity = ptr(6) })
+	// first move: a new entry of the same type at the target, marked in use
+	r, err := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 1, To: living.ID, InUse: true, Project: "Lights", Note: "TV corner"}, "t")
+	if err != nil || r.Merged || *r.Source.Quantity != 5 || *r.Target.Quantity != 1 || *r.Target.TypeID != *plugs.TypeID || r.Use == nil {
+		t.Fatalf("first move: %+v %v", r, err)
+	}
+	if e, _ := s.Get(r.Target.ID); !e.InUse {
+		t.Fatal("moved piece not in use")
+	}
+	// second move: merges into that entry
+	r2, err := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 2, To: living.ID}, "t")
+	if err != nil || !r2.Merged || r2.Target.ID != r.Target.ID || *r2.Target.Quantity != 3 || *r2.Source.Quantity != 3 {
+		t.Fatalf("merge: %+v %v", r2, err)
+	}
+	// a labelled entry is different stock: no merge
+	if _, err := s.Update(r.Target.ID, Patch{Label: strp("TV corner")}, "t"); err != nil {
+		t.Fatal(err)
+	}
+	r3, _ := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 1, To: living.ID}, "t")
+	if r3.Merged {
+		t.Fatal("merged into a labelled entry")
+	}
+	// only free pieces
+	s.StartUse(plugs.ID, UseRequest{Quantity: ptr(1)}, "t")
+	if _, err := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 2, To: living.ID}, "t"); err == nil {
+		t.Fatal("moved pieces that are in use")
+	}
+	if _, err := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 1, To: box.ID}, "t"); err == nil {
+		t.Fatal("moved to where it already is")
+	}
+	// the last free one: the source is not at 0 (one is in use) …
+	r4, _ := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 1, To: living.ID}, "t")
+	if r4.SourceEmpty {
+		t.Fatal("source reported empty while one piece is in use there")
+	}
+	// … after ending that use, moving it empties the source (reported, not deleted)
+	us, _ := s.EntryUses(plugs.ID)
+	s.EndUse(us[0].ID, "t")
+	r5, err := s.MoveQuantity(plugs.ID, MoveQtyRequest{Quantity: 1, To: living.ID}, "t")
+	if err != nil || !r5.SourceEmpty {
+		t.Fatalf("empty source: %+v %v", r5, err)
+	}
+	if _, err := s.Get(plugs.ID); err != nil {
+		t.Fatal("empty source was deleted")
+	}
+	// type total unchanged: 6
+	var total int64
+	s.db.QueryRow(`SELECT SUM(quantity) FROM entries WHERE type_id = ?`, *plugs.TypeID).Scan(&total)
+	if total != 6 {
+		t.Fatalf("type total = %d", total)
+	}
+	// not counted: refused
+	lamp := mk(t, s, KindItem, "Lamp", &office.ID, nil)
+	if _, err := s.MoveQuantity(lamp.ID, MoveQtyRequest{Quantity: 1, To: living.ID}, "t"); err == nil {
+		t.Fatal("moved part of a single thing")
+	}
+}
+
+func strp(v string) *string { return &v }

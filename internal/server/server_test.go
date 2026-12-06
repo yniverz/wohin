@@ -518,3 +518,22 @@ func TestAccessoryAPI(t *testing.T) {
 		t.Fatal("standards for suggestions", sj[:200])
 	}
 }
+
+func TestMoveQuantityAPI(t *testing.T) {
+	ts, _ := setup(t)
+	post := func(path, body string) (int, string) {
+		r, b := do(t, ts, req{method: "POST", path: path, user: me, body: body})
+		return r.StatusCode, b
+	}
+	post("/api/entries", `{"kind":"site","name":"Home"}`)                                   // 1
+	post("/api/entries", `{"kind":"place","name":"Office","parent_id":1}`)                  // 2
+	post("/api/entries", `{"kind":"place","name":"Living room","parent_id":1,"code":"LR"}`) // 3
+	post("/api/entries", `{"kind":"item","name":"Smart plug","parent_id":2,"quantity":6}`)  // 4
+	c, b := post("/api/entries/4/move-quantity", `{"quantity":2,"code":"LR","in_use":true,"project":"Lights"}`)
+	if c != 200 || !strings.Contains(b, `"merged":false`) || !strings.Contains(b, `"source_empty":false`) || !strings.Contains(b, `"quantity":4`) {
+		t.Fatal("move quantity", c, b)
+	}
+	if c, b := post("/api/entries/4/move-quantity", `{"quantity":9,"to":3}`); c != 400 || !strings.Contains(b, "free") {
+		t.Fatal("too many", c, b)
+	}
+}

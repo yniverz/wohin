@@ -148,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("DELETE /api/entries/{id}", s.del)
 	app.HandleFunc("POST /api/entries/{id}/move", s.move)
 	app.HandleFunc("POST /api/entries/{id}/attach", s.attach)
+	app.HandleFunc("POST /api/entries/{id}/move-quantity", s.moveQuantity)
 	app.HandleFunc("POST /api/entries/{id}/take-out", s.takeOut)
 	app.HandleFunc("POST /api/entries/{id}/quantity", s.quantity)
 	app.HandleFunc("POST /api/entries/{id}/photos", s.addPhoto)

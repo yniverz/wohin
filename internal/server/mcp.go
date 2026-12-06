@@ -65,6 +65,9 @@ user first and pass join_use / join_loan. Accessories can have accessories (prin
 along, and taking along/using/lending includes the whole attached tree. When the user wants just the accessory: take it out to
 another place (it still belongs) or disconnect it – there is no "taken out but nowhere"; moving it also takes it out.
 
+Counted things (6 smart plugs in a box): move_quantity moves some of them elsewhere – they merge into a matching entry
+there or become a new one; mark them in use in the same call when they get installed.
+
 Putting things away: call suggest_location with the new thing's name/category/tags – it returns places that already
 hold similar things – and list_locations for the descriptions of all places; propose the best spot, and only call
 add_entry after the user agreed. Ask before deleting anything. Answer with the location path, e.g.
@@ -152,6 +155,9 @@ var tools = []map[string]any{
 			"join_loan": map[string]any{"type": "boolean", "description": "if the main item is lent: the accessory is lent along (default true – ask the user)"}}, "entry", "to")},
 	{"name": "take_out_accessory", "description": "Take an accessory away from its main item, e.g. when the user needs just the cable. Two choices: keep_link=true (default) = put it somewhere else but it still belongs to it (the main item shows where it is) – to is required and must be another place than the main item's; keep_link=false = disconnect it (standalone; stays where it is unless to is given). A use or loan it joined through the main item ends when it leaves it. move_entry on an attached accessory also takes it out.",
 		"inputSchema": obj(map[string]any{"entry": ref, "to": map[string]any{"type": "string", "description": "place or box (id or code) – required with keep_link=true"}, "keep_link": map[string]any{"type": "boolean"}}, "entry")},
+	{"name": "move_quantity", "description": "Move some pieces of a counted item to another place (e.g. 1 of the 6 smart plugs in a box gets installed in the living room). Only free pieces move (not in use / lent). At the target they join an entry of the same type with the same label (counted, not an accessory, no accessories) if there is one, otherwise a new entry of that type is created. in_use=true marks the moved pieces in use right away (project, note like set_in_use). If the source reaches 0, ask the user whether to delete it (delete_entry).",
+		"inputSchema": obj(map[string]any{"entry": ref, "quantity": integer, "to": map[string]any{"type": "string", "description": "place or box (id or code)"},
+			"in_use": map[string]any{"type": "boolean"}, "project": str, "note": str}, "entry", "quantity", "to")},
 	{"name": "adjust_quantity", "description": "Add to or take from a counted entry's quantity (e.g. -2 when two batteries were used).",
 		"inputSchema": obj(map[string]any{"entry": ref, "delta": integer}, "entry", "delta")},
 	{"name": "add_code", "description": "Link an extra code (e.g. an existing barcode or a number on the box) to an entry, so scanning or searching it finds the entry.",
@@ -842,6 +848,51 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			return textResult(fmt.Sprintf("%q taken out – still belongs to its main item, now in %s", e.Name, pathText(p)), false), nil
 		}
 		return textResult(fmt.Sprintf("%q no longer belongs to another item – it is in %s", e.Name, pathText(p)), false), nil
+	case "move_quantity":
+		id, err := s.resolve(a, "entry")
+		if err != nil {
+			return nil, err
+		}
+		to, err := s.resolve(a, "to")
+		if err != nil {
+			return nil, err
+		}
+		q, ok := a.num("quantity")
+		if !ok {
+			return nil, &store.UserError{Msg: "quantity is required"}
+		}
+		req := store.MoveQtyRequest{Quantity: q, To: to}
+		req.InUse, _ = a["in_use"].(bool)
+		req.Note, _ = a.str("note")
+		if pv, ok := a.str("project"); ok && strings.TrimSpace(pv) != "" {
+			if pid, ok := s.projectRef(pv); ok {
+				req.ProjectID = &pid
+			} else {
+				req.Project = pv
+			}
+		}
+		res, err := s.st.MoveQuantity(id, req, who)
+		if err != nil {
+			return nil, err
+		}
+		tp, _ := s.st.Path(res.Target.ID)
+		msg := fmt.Sprintf("moved %d of %q to %s – ", q, res.Source.Name, pathText(tp))
+		if res.Merged {
+			msg += fmt.Sprintf("added to the entry there (#%d, now %d)", res.Target.ID, *res.Target.Quantity)
+		} else {
+			msg += fmt.Sprintf("new entry #%d with %d", res.Target.ID, *res.Target.Quantity)
+		}
+		if res.Use != nil {
+			msg += "; marked in use"
+			if res.Use.Project != "" {
+				msg += " for " + res.Use.Project
+			}
+		}
+		msg += fmt.Sprintf("; %d left at the source (#%d)", *res.Source.Quantity, res.Source.ID)
+		if res.SourceEmpty {
+			msg += " – the source is empty now: ask the user whether to delete it"
+		}
+		return textResult(msg, false), nil
 	case "adjust_quantity":
 		id, err := s.resolve(a, "entry")
 		if err != nil {

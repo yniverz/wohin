@@ -76,7 +76,11 @@ const T = {
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
-  newAccessory: ['+ Neues', '+ New'], yes: ['Ja', 'Yes'], no: ['Nein', 'No'],
+  newAccessory: ['+ Neues', '+ New'], moveSome: ['Teil woandershin…', 'Move some…'], moveSomeT: ['Woandershin', 'Move some'],
+  pickPlace: ['Ort wählen…', 'Choose place…'], inUseRightAway: ['Gleich in Benutzung', 'In use right away'],
+  movedSome: ['%n → %p', '%n → %p'], mergedInto: ['zum Bestand dort dazu', 'added to the stock there'], newThere: ['neu dort angelegt', 'new entry there'],
+  emptyDelQ: ['„%s“ ist jetzt leer (0). Den leeren Eintrag löschen?', '"%s" is empty now (0). Delete the empty entry?'],
+  moveSomeHint: ['Nur freie Stück (nicht in Benutzung oder verliehen). Am Ziel kommen sie zu einem gleichen Eintrag dazu, sonst entsteht ein neuer.', 'Only free pieces (not in use or lent). At the target they join a matching entry, or a new one is made.'], yes: ['Ja', 'Yes'], no: ['Nein', 'No'],
   joinUseQ: ['„%m“ ist in Benutzung%p. „%a“ auch?', '"%m" is in use%p. "%a" too?'],
   joinLoanQ: ['„%m“ ist verliehen (%h). „%a“ mitverleihen?', '"%m" is lent (%h). Lend "%a" along?'],
   mainUsedNotAcc: ['Gerät ist in Benutzung%p, dieses Zubehör nicht.', 'The item is in use%p, this accessory is not.'],
@@ -560,12 +564,12 @@ function detailText(ev) {
   const d = ev.detail || '';
   if (!DE) return d;
   switch (ev.action) {
-    case 'created': return d.replace(/^in /, 'in ');
+    case 'created': return d.replace(/\((\d+) from (.+)\)$/, '($1 aus $2)');
     case 'deleted': return d.replace(/^from /, 'aus ');
     case 'photo': return d === 'photo added' ? 'Foto hinzugefügt' : d === 'photo removed' ? 'Foto entfernt' : d;
     case 'code': return d.replace(/^alias (.*) added$/, 'Code $1 verknüpft').replace(/^alias (.*) removed$/, 'Code $1 entfernt');
     case 'in_use': return d.replace(/no longer in use/, 'nicht mehr in Benutzung').replace(/in use for /, 'in Benutzung für ').replace(/(^|\d+ )in use/, '$1in Benutzung');
-    case 'quantity': return d.replace(/not counted/g, 'nicht gezählt');
+    case 'quantity': return d.replace(/not counted/g, 'nicht gezählt').replace(/\((\d+) left\)$/, '(noch $1)').replace(/^\+(\d+) from /, '+$1 aus ');
     case 'attached': return d.replace(/^put back with /, 'zurückgelegt zu ').replace(/^to /, '');
     case 'taken out': return d.replace(/^of (.*) \(still belongs to it\)/, 'aus $1 (gehört weiterhin dazu)');
     case 'detached': return d.replace(/^no longer belongs to /, 'gehört nicht mehr zu ').replace(/\(it was deleted\)/, '(gelöscht)').replace(/\(it is no longer an item\)/, '(kein Gegenstand mehr)');
@@ -731,6 +735,7 @@ async function entryView(id) {
       try { alongToast(await api('POST', `/api/entries/${id}/uses`, { project: 'me', quantity: e.quantity !== null && e.quantity !== undefined ? freeUnits(e) : null })); route(); } catch (err) { fail(err); }
     } }) : null,
     (e.kind === 'item' || e.kind === 'box') && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
+    e.kind === 'item' && e.quantity !== null && e.quantity !== undefined && freeUnits(e) > 0 ? h('button', { class: 'small', onclick: () => moveSomeDialog(e), text: t('moveSome') }) : null,
     h('button', { class: 'small', onclick: moreDialog, text: t('more') }));
   head.append(actions);
 
@@ -1555,6 +1560,42 @@ async function inUseDialog(e) {
     h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('save'), onclick: save })));
   form.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); save(); } });
   openDialog(t('inUse') + ' – ' + e.name, form);
+}
+
+// move part of a counted item elsewhere (merging into a matching entry there)
+async function moveSomeDialog(e) {
+  const free = freeUnits(e);
+  const qty = h('input', { type: 'number', min: '1', max: String(free), value: '1', inputmode: 'numeric', 'aria-label': t('quantity') });
+  const useBox = h('input', { type: 'checkbox' });
+  const pick = await projectPicker();
+  const note = h('input', { placeholder: t('inUseNote'), maxlength: '200', 'aria-label': t('inUseNote') });
+  const useFields = h('div', { class: 'field' }, pick.el, note);
+  useFields.hidden = true;
+  useBox.addEventListener('change', () => { useFields.hidden = !useBox.checked; });
+  const go = async () => {
+    const n = parseInt(qty.value || '0', 10);
+    if (!(n >= 1 && n <= free)) { qty.focus(); return; }
+    const body = { quantity: n };
+    if (useBox.checked) Object.assign(body, { in_use: true, note: note.value.trim() }, pick.value());
+    const to = await pickLocation(t('moveTo'), { kindOK: (l) => allowedIn('item', l.kind, l.direct) && l.id !== e.parent_id });
+    if (!to) return;
+    try {
+      const r = await api('POST', `/api/entries/${e.id}/move-quantity`, Object.assign(body, { to: to.id }));
+      toast(t('movedSome').replace('%n', n).replace('%p', to.name || '') + ' · ' + (r.merged ? t('mergedInto') : t('newThere')));
+      if (r.source_empty && confirm(t('emptyDelQ').replace('%s', e.name))) {
+        await api('DELETE', '/api/entries/' + e.id);
+        leaveTo(e.parent_id ? '#/e/' + e.parent_id : '#/');
+        return;
+      }
+      route();
+    } catch (err) { fail(err); }
+  };
+  openDialog(t('moveSomeT') + ' – ' + e.name, h('div', { class: 'form' },
+    h('p', { class: 'muted', text: t('moveSomeHint') }),
+    h('div', { class: 'field' }, h('label', { text: `${t('quantity')} (${free} ${t('avail')})` }), qty),
+    h('label', { class: 'check field' }, useBox, ' ' + t('inUseRightAway')), useFields,
+    h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('pickPlace'), onclick: go }))));
+  setTimeout(() => qty.select(), 50);
 }
 
 // ---------- projects

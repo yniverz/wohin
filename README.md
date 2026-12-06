@@ -28,6 +28,9 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
   free its things. One project is built in: **with me / on the go** – "Take along" puts something there without
   inventing a project name. Items and boxes can be **lent** to other people (holder, quantity, due date; overdue
   first); lending to "me" is the same as taking it along. Connect and What fits still show busy things, with a hint.
+- **Moving some pieces**: part of a counted item (1 of 6 smart plugs) can go elsewhere – it joins a matching entry
+  there (same type and label, counted, no accessories) or becomes a new one; only free pieces move, optionally marked in
+  use right away; an emptied source is offered for deletion.
 - **Accessories**: an item can belong to another item (a label printer's USB cable). Both stay separate items with
   their own codes and history. Attached, the accessory sits where its main item sits, is listed under it and moves
   with it; taken out (or moved on its own) it lives elsewhere but still shows on the main item with its location; put
@@ -49,7 +52,7 @@ suggestions where they fit, print QR labels for boxes on a Brother P-touch – a
 - **MCP** (Streamable HTTP) with an OAuth 2.1 authorization server (dynamic client registration, PKCE), so it can be
   added as a custom connector in claude.ai or to Claude Code. Tools: search, get, list contents, list locations,
   suggest a location, find a connection, what fits, list standards, add, update, move, adjust quantity, link codes,
-  mark in use (with project), accessories (attach / take out), projects (list/get/create/update/finish), lend, return, list loans, search/get/update types, delete (empty entries only), photos, recent changes.
+  mark in use (with project), accessories (attach / take out), move some pieces, projects (list/get/create/update/finish), lend, return, list loans, search/get/update types, delete (empty entries only), photos, recent changes.
 
 ## Run
 
