@@ -1121,3 +1121,31 @@ func TestStandardsSeedUpgrade(t *testing.T) {
 		t.Fatalf("search by description = %+v", w)
 	}
 }
+
+// Every built-in name and alias must lead to its own standard: a name or alias that normalizes like another one would
+// silently merge two standards (or drop the newer one) when the catalogue is seeded.
+func TestSeedStandardsResolve(t *testing.T) {
+	s := open(t)
+	owner := map[string]string{}
+	for _, st := range seedStandards {
+		if n := len([]rune(st.Name)); n > 60 {
+			t.Errorf("%q: name too long (%d)", st.Name, n)
+		}
+		if st.Desc == "" || st.Family == "" {
+			t.Errorf("%q: family and description required", st.Name)
+		}
+		for _, k := range append([]string{st.Name}, st.Aliases...) {
+			n := NormalizeStandard(k)
+			if prev, ok := owner[n]; ok && prev != st.Name {
+				t.Errorf("%q (%s) collides with %q", k, st.Name, prev)
+			}
+			owner[n] = st.Name
+			if _, canon, _ := lookupStandard(s.db, k); canon != st.Name {
+				t.Errorf("%q resolves to %q, want %q", k, canon, st.Name)
+			}
+		}
+	}
+	if id, canon, _ := lookupStandard(s.db, "midi"); id == 0 || canon != "MIDI (DIN 5-pol)" {
+		t.Fatalf("midi = %q", canon)
+	}
+}

@@ -79,7 +79,7 @@ func NormalizeStandard(s string) string {
 
 // standardsSeedVersion: bump when seedStandards changes; existing databases then get the new built-ins, aliases and
 // descriptions (user-learned standards are never changed).
-const standardsSeedVersion = "2"
+const standardsSeedVersion = "3"
 
 func (s *Store) ensurePorts() error {
 	if _, err := s.db.Exec(portsSchema); err != nil {

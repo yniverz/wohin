@@ -28,7 +28,7 @@ endpoint with its own OAuth authorization server.
   (`code_norm` unique; extra codes in `aliases`; uniqueness across both via `codeOwner`), photos (downscale + EXIF
   orientation, files in `photos/`), history, search (FTS5 trigram table `entries_fts` maintained by `refreshFTS`, plus
   a fuzzy fallback with trigram Dice + edit distance), suggestions, export, OAuth state + API tokens (`oauth.go`),
-  ports (`ports.go`: standards with aliases + seed catalogue, `NormalizeStandard`, sides plug/socket/neutral) and the
+  ports (`ports.go`: standards with aliases + seed catalogue in `standards_seed*.go` – bump `standardsSeedVersion` on change, `TestSeedStandardsResolve` catches name/alias collisions – `NormalizeStandard`, sides plug/socket/neutral) and the
   chain search / what-fits (`connect.go`, BFS over items with ≥ 2 port slots, respects quantity), in use + loans
   (`loans.go`; columns `in_use*` added by migration, table `loans`; summaries carry status for every list).
   Uses + projects (`projects.go`): table `uses` (open/ended, project, quantity) is the truth for "in use"; the

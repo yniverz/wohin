@@ -233,6 +233,15 @@ func TestOAuthAndMCP(t *testing.T) {
 	if !strings.Contains(body, "mcp:Claude ("+me+")") {
 		t.Fatal("actor in history", body)
 	}
+	// standards: without a query only names per family, with one the full entries
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_standards","arguments":{}}}`})
+	if !strings.Contains(body, "known_unused") || strings.Contains(body, "Diodenbuchse") || len(body) > 40000 {
+		t.Fatal("compact standards list", len(body))
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_standards","arguments":{"query":"midi"}}}`})
+	if !strings.Contains(body, "MIDI (DIN 5-pol)") || !strings.Contains(body, "Diodenbuchse") {
+		t.Fatal("standards query", body)
+	}
 	// refresh rotation
 	rf := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tr.Refresh}, "client_id": {reg.ClientID}}
 	if r, _ := do(t, ts, req{method: "POST", path: "/token", body: rf.Encode(), ctype: "application/x-www-form-urlencoded"}); r.StatusCode != 200 {

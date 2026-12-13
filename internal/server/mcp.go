@@ -169,7 +169,7 @@ var tools = []map[string]any{
 			"site": map[string]any{"type": "string", "description": "optional: id or code of the site where the user is (pieces there first)"}}, "from_standard", "from_side", "to_standard", "to_side")},
 	{"name": "what_fits", "description": "What fits a port (standard + side) or every port of an entry: e.g. batteries for a device, a bit for a screw, a plug for a socket. One step only – use find_connection for chains.",
 		"inputSchema": obj(map[string]any{"entry": ref, "standard": str, "side": sideSchema})},
-	{"name": "list_standards", "description": "Known port standards (name, family, aliases, description – which end is which side, e.g. IEC C13 = cable end = plug, C14 = device inlet = socket), most used first; optional text filter (also searches descriptions).",
+	{"name": "list_standards", "description": "Known port standards (name, family, aliases, description – which end is which side, e.g. IEC C13 = cable end = plug, C14 = device inlet = socket), most used first. With query (matches names, aliases, families and descriptions): full entries. Without: the ones in use in full, the others only by name per family.",
 		"inputSchema": obj(map[string]any{"query": str})},
 	{"name": "set_in_use", "description": "Mark an item as in use – for a project (id or name; a new name creates the project; \"me\" = the built-in \"with me / on the go\") or without one – or no longer in use. Counted things can be used in parts (quantity; default: all that is available); several uses at once are fine. in_use=false ends all its uses, or only use_id. note: details.",
 		"inputSchema": obj(map[string]any{"entry": ref, "in_use": map[string]any{"type": "boolean"}, "project": str, "quantity": integer, "note": str, "use_id": integer,
@@ -1296,7 +1296,28 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		if err != nil {
 			return nil, err
 		}
-		return jsonResult(sts), nil
+		if strings.TrimSpace(q) != "" {
+			return jsonResult(sts), nil
+		}
+		// the whole catalogue is hundreds of entries: used ones in full, the rest only by name per family
+		used := []store.Standard{}
+		known := map[string][]string{}
+		for _, st := range sts {
+			if st.Uses > 0 {
+				used = append(used, st)
+				continue
+			}
+			f := st.Family
+			if f == "" {
+				f = "-"
+			}
+			known[f] = append(known[f], st.Name)
+		}
+		return jsonResult(map[string]any{
+			"used":           used,
+			"known_unused":   known,
+			"details_needed": "pass query (name, alias, family or a word from the description) for aliases and descriptions",
+		}), nil
 	case "recent_changes":
 		limit, _ := a.num("limit")
 		if limit <= 0 || limit > 100 {
