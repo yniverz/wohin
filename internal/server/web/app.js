@@ -73,6 +73,7 @@ const T = {
   reopen: ['Wieder öffnen', 'Reopen'], finished: ['abgeschlossen', 'finished'], active: ['aktiv', 'active'], showFinished: ['Abgeschlossene zeigen', 'Show finished'],
   lentOut: ['Verliehen', 'Lent out'], nothingUsed: ['Nichts.', 'Nothing.'], descriptionOpt: ['Beschreibung (optional)', 'Description (optional)'], builtinHint: ['Eingebaut: für alles, was du gerade dabei hast.', 'Built in: for whatever you have with you.'], inUseNow: ['Ist schon in Benutzung', 'Already in use'], viaItem: ['gefunden über Exemplar', 'found via item'],
   copy: ['Kopieren', 'Copy'], copied: ['Kopiert', 'Copied'], uploading: ['lädt hoch …', 'uploading …'], fileTooBig: ['Datei zu groß (max. 30 MB)', 'File too large (max 30 MB)'],
+  photoDel: ['Foto löschen', 'Delete photo'], photoDelQ: ['Dieses Foto löschen?', 'Delete this photo?'], photoDeleted: ['Foto gelöscht', 'Photo deleted'],
   cover: ['Als Titelbild', 'Make cover'], here: ['Hier hinein', 'Put here'], top: ['Ganz oben', 'Top level'], changeKind: ['Art', 'Kind'],
   notCounted: ['–', '–'], items: ['Dinge', 'things'], inside: ['drin', 'inside'], loading: ['Lädt …', 'Loading …'], version: ['Version', 'Version'],
   createdEv: ['angelegt', 'created'], editedEv: ['geändert', 'edited'], movedEv: ['verschoben', 'moved'], quantityEv: ['Menge', 'quantity'],
@@ -839,20 +840,22 @@ async function entryView(id) {
   render(...kids);
 }
 
+// a photo: tap = large view (make cover, delete); the × in the corner deletes it right away (after asking)
 function photoTile(e, p) {
+  const del = async () => {
+    if (!confirm(t('photoDelQ'))) return;
+    try { await api('DELETE', `/api/entries/${e.id}/photos/${p.id}`); closeDialog(); toast(t('photoDeleted')); route(); } catch (err) { fail(err); }
+  };
   const img = h('img', { src: '/photos/' + p.thumb, alt: '', loading: 'lazy' });
   img.addEventListener('click', () => {
     const body = h('div', {}, h('img', { class: 'bigphoto', src: '/photos/' + p.file, alt: '' }),
       h('div', { class: 'row' },
         h('button', { class: 'small', text: t('cover'), onclick: async () => { try { await api('POST', `/api/entries/${e.id}/photos/${p.id}/cover`); closeDialog(); route(); } catch (err) { fail(err); } } }),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'small ghost danger', text: t('del'), onclick: async () => {
-          if (!confirm(t('confirmDel'))) return;
-          try { await api('DELETE', `/api/entries/${e.id}/photos/${p.id}`); closeDialog(); route(); } catch (err) { fail(err); }
-        } })));
+        h('button', { class: 'small danger', text: t('photoDel'), onclick: del })));
     openDialog(e.name, body);
   });
-  return img;
+  return h('div', { class: 'phototile' }, img, h('button', { class: 'photodel', type: 'button', text: '×', title: t('photoDel'), 'aria-label': t('photoDel'), onclick: del }));
 }
 
 // uploads show a dimmed preview with a growing bar right away
