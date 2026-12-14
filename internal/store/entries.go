@@ -119,6 +119,9 @@ type Full struct {
 	Accs     []Summary  `json:"accessories"`             // items: what belongs to it (attached ones first, others with their path)
 	Main     *Summary   `json:"belongs_to,omitempty"`    // accessories: the item it belongs to (with its path)
 	Chain    []PathPart `json:"belongs_chain,omitempty"` // accessories: every item above it, direct main item first
+	IsBag    bool       `json:"is_bag,omitempty"`        // this is the bag
+	InBag    bool       `json:"in_bag,omitempty"`        // it lies in the bag …
+	BagFrom  []PathPart `json:"bag_from,omitempty"`      // … and came from there (the place itself last)
 }
 
 const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label, goes_with, attached`
@@ -639,6 +642,11 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	}
 	old := e
 	var changed []string
+	if bag, err := bagID(tx); err != nil {
+		return e, err
+	} else if bag == id && ((p.Direct != nil && !*p.Direct) || (p.Kind != nil && *p.Kind != KindSite)) {
+		return e, userErr("the bag stays a site that is itself a place – only its name and notes can change")
+	}
 	if e.Kind == KindItem && e.TypeID != nil && (p.Kind == nil || *p.Kind == KindItem) {
 		// switch to another type
 		if p.TypeID != nil && *p.TypeID != *e.TypeID {
@@ -901,7 +909,8 @@ func isAncestor(q queryer, anc, id int64) (bool, error) {
 	return false, errors.New("tree too deep or cyclic")
 }
 
-// Move puts an entry (with everything inside it) into another parent.
+// Move puts an entry (with everything inside it) into another parent. The bag is filled with BagAdd instead (it
+// remembers where things came from).
 func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -910,6 +919,20 @@ func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 		return Entry{}, err
 	}
 	defer tx.Rollback()
+	if bag, err := bagID(tx); err != nil {
+		return Entry{}, err
+	} else if bag != 0 && to == bag {
+		return Entry{}, userErr("use \"put in the bag\" (bag_add) for the bag – it remembers where things came from")
+	}
+	e, err := s.moveTx(tx, id, to, actor)
+	if err != nil {
+		return e, err
+	}
+	return e, tx.Commit()
+}
+
+// moveTx moves an entry inside a transaction; leaving the bag forgets where it came from.
+func (s *Store) moveTx(tx queryer, id, to int64, actor string) (Entry, error) {
 	e, err := getEntry(tx, id)
 	if err != nil {
 		return e, err
@@ -934,7 +957,7 @@ func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 	}
 	e.ParentID = &to
 	e.Updated = s.unix()
-	if _, err := tx.Exec(`UPDATE entries SET parent_id = ?, updated = ? WHERE id = ?`, to, e.Updated, id); err != nil {
+	if _, err := tx.Exec(`UPDATE entries SET parent_id = ?, updated = ?, bag_from = NULL, bag_since = NULL WHERE id = ?`, to, e.Updated, id); err != nil {
 		return e, err
 	}
 	if err := addEvent(tx, e.Updated, id, e.Name, "moved", from+" → "+describe(tx, to), actor); err != nil {
@@ -954,7 +977,7 @@ func (s *Store) Move(id, to int64, actor string) (Entry, error) {
 	if err := moveAccessoriesAlong(tx, e.Updated, id, to, e.Name, actor); err != nil {
 		return e, err
 	}
-	return e, tx.Commit()
+	return e, nil
 }
 
 // Delete removes an entry without children. It returns the photo files to delete.
@@ -1044,6 +1067,18 @@ func loadTree(q queryer) (tree, error) {
 	return t, rows.Err()
 }
 
+// under reports whether id lies somewhere below anc.
+func (t tree) under(id, anc int64) bool {
+	n, ok := t[id]
+	for i := 0; ok && n.parent.Valid && i < 1000; i++ {
+		if n.parent.Int64 == anc {
+			return true
+		}
+		n, ok = t[n.parent.Int64]
+	}
+	return false
+}
+
 // path returns the ancestors of id, top first.
 func (t tree) path(id int64) []PathPart {
 	var out []PathPart
@@ -1109,7 +1144,7 @@ func (s *Store) Children(parent *int64) ([]Summary, error) {
 	var rows *sql.Rows
 	var err error
 	if parent == nil {
-		rows, err = s.db.Query(`SELECT ` + summaryCols + ` FROM entries e WHERE e.parent_id IS NULL`)
+		rows, err = s.db.Query(`SELECT ` + summaryCols + ` FROM entries e WHERE e.parent_id IS NULL AND e.bag = 0`) // the bag has its own view
 	} else {
 		rows, err = s.db.Query(`SELECT `+summaryCols+` FROM entries e WHERE e.parent_id = ?`, *parent)
 	}
@@ -1217,7 +1252,7 @@ func (s *Store) GetFull(id int64) (Full, error) {
 			}
 		}
 	}
-	return f, nil
+	return f, s.bagInfo(&f)
 }
 
 // History of one entry (newest first); id 0 = all entries.
@@ -1356,6 +1391,10 @@ func (s *Store) Locations(root int64) ([]Location, error) {
 	if err != nil {
 		return nil, err
 	}
+	bag, err := bagID(s.db) // before the query below: one connection, no nested queries
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(`SELECT ` + summaryCols + `, e.description,
 		(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id AND c.kind = 'item')
 		FROM entries e WHERE e.kind != 'item'`)
@@ -1374,6 +1413,9 @@ func (s *Store) Locations(root int64) ([]Location, error) {
 		}
 		l.Summary, l.Description, l.Items = sum, desc, items
 		l.Path = t.path(l.ID)
+		if bag != 0 && root != bag && (l.ID == bag || t.under(l.ID, bag)) {
+			continue // nothing is put into the bag or stored there by picking it as a place
+		}
 		if root != 0 && l.ID != root {
 			under := false
 			for _, p := range l.Path {

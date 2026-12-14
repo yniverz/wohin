@@ -191,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /api/tokens", s.listTokens)
 	app.HandleFunc("POST /api/tokens", s.createToken)
 	app.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
+	s.bagRoutes(app)
 
 	authed := s.withUser(app)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

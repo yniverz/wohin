@@ -564,6 +564,9 @@ func (s *Server) resolve(a args, k string) (int64, error) {
 }
 
 func (s *Server) runTool(name string, a args, who string) (map[string]any, error) {
+	if strings.HasPrefix(name, "bag_") {
+		return s.runBagTool(name, a, who)
+	}
 	switch name {
 	case "search_inventory":
 		q, _ := a.str("query")
@@ -1364,7 +1367,7 @@ func (s *Server) rpc(m rpcMsg, c caller) map[string]any {
 			}
 		}
 		res = map[string]any{"protocolVersion": v, "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo": map[string]any{"name": "wohin", "title": s.cfg.Title, "version": s.cfg.Version}, "instructions": mcpInstructions}
+			"serverInfo": map[string]any{"name": "wohin", "title": s.cfg.Title, "version": s.cfg.Version}, "instructions": mcpInstructions + bagInstructions}
 	case "ping":
 		res = map[string]any{}
 	case "tools/list":

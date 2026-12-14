@@ -185,3 +185,16 @@ a.btn.is-off, label.filepick.is-off { opacity: .4; pointer-events: none; }
 .list .li.flash { animation: flash 2.4s ease-out; }
 @keyframes flash { 0%, 30% { background: var(--fill-hi); box-shadow: inset 3px 0 0 var(--text); } 100% { background: transparent; box-shadow: none; } }
 .toast a { color: inherit; font-weight: 600; }
+
+/* the bag: a bar at the bottom while packing */
+.bagbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); pointer-events: none; }
+.bagbar-in { pointer-events: auto; display: flex; align-items: center; gap: 12px; width: min(720px, 100%); padding: 10px 12px 10px 16px;
+  background: var(--card-solid); border: 1px solid var(--line-hi); border-radius: var(--r); box-shadow: var(--shadow-sm); color: var(--text); text-decoration: none; }
+.bagbar-icon { font-size: 18px; line-height: 1; }
+.bagbar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.has-bagbar .view { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+body.has-bagbar .toasts { bottom: calc(84px + env(safe-area-inset-bottom)); }
+.list .accrow .bagcheck { display: flex; align-items: center; padding-left: 16px; flex: none; }
+.list .accrow .bagcheck + .li { padding-left: 10px; }
+

@@ -58,6 +58,20 @@ func (s *Store) MoveQuantity(id int64, r MoveQtyRequest, actor string) (MoveQtyR
 		return res, err
 	}
 	defer tx.Rollback()
+	if bag, err := bagID(tx); err != nil {
+		return res, err
+	} else if bag != 0 && r.To == bag {
+		return res, userErr("use \"put in the bag\" (bag_add) for the bag – it remembers where things came from")
+	}
+	if res, err = s.moveQtyTx(tx, id, r, actor); err != nil {
+		return res, err
+	}
+	return res, tx.Commit()
+}
+
+// moveQtyTx is MoveQuantity inside a transaction.
+func (s *Store) moveQtyTx(tx queryer, id int64, r MoveQtyRequest, actor string) (MoveQtyResult, error) {
+	var res MoveQtyResult
 	src, err := getEntry(tx, id)
 	if err != nil {
 		return res, err
@@ -145,5 +159,5 @@ func (s *Store) MoveQuantity(id int64, r MoveQtyRequest, actor string) (MoveQtyR
 		return res, err
 	}
 	res.SourceEmpty = left == 0
-	return res, tx.Commit()
+	return res, nil
 }

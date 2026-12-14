@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -242,6 +243,18 @@ func TestOAuthAndMCP(t *testing.T) {
 	if !strings.Contains(body, "MIDI (DIN 5-pol)") || !strings.Contains(body, "Diodenbuchse") {
 		t.Fatal("standards query", body)
 	}
+	// the bag: start, take entry 3, see where it came from, put it back
+	for i, c := range []struct{ call, want string }{
+		{`{"name":"bag_start","arguments":{"project":"Gig"}}`, "packing the bag for Gig"},
+		{`{"name":"bag_add","arguments":{"entry":"3"}}`, "is in the bag now"},
+		{`{"name":"bag_list","arguments":{}}`, `came_from`},
+		{`{"name":"bag_return","arguments":{}}`, "the bag is empty, packing ended"},
+	} {
+		_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, 20+i, c.call)})
+		if !strings.Contains(body, c.want) || strings.Contains(body, `"isError":true`) {
+			t.Fatal(c.call, body)
+		}
+	}
 	// refresh rotation
 	rf := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tr.Refresh}, "client_id": {reg.ClientID}}
 	if r, _ := do(t, ts, req{method: "POST", path: "/token", body: rf.Encode(), ctype: "application/x-www-form-urlencoded"}); r.StatusCode != 200 {
@@ -284,7 +297,7 @@ func TestAPITokens(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal([]byte(body), &lst)
-	if len(lst.Result.Tools) != 15 {
+	if len(lst.Result.Tools) != 16 {
 		t.Fatalf("read-only tools = %d: %s", len(lst.Result.Tools), body)
 	}
 	for _, tl := range lst.Result.Tools {

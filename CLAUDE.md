@@ -39,6 +39,11 @@ endpoint with its own OAuth authorization server.
   leaving it (take-out, lone move) ends that; take-out with the link kept needs another place than the main item's; nested up to `maxAccessoryDepth` (5), no loops (`checkAccessoryPlace`),
   attached subtrees move along recursively (`moveAlong`), uses/loans chain via `with_use`/`with_loan`; FTS of an accessory includes all its main items' names. Types (`types.go`): items reference `types` (`type_id`, own `label`); shared fields + ports (`type_ports`) live on the
   type and are overlaid on read (`overlayType`); entries keep a mirror of name/category/unit for lists (`syncTypeItems`).
+  The bag (`bag.go`): a built-in site that is itself a place (`entries.bag = 1`, created on first use, hidden from the
+  sites list, `Locations` and `Suggest`); its direct children carry `bag_from`/`bag_since`, packing state is in `meta`
+  (`bag_open`, `bag_project`). Plain `Move`/`MoveQuantity` into the bag are refused (use `BagAdd`); `moveTx` clears
+  `bag_from`. Unpack/return go through `placeFromBag` (plain counted stock rejoins matching stock, the bag entry is deleted).
+  Never run a query while another one's rows are open – one DB connection, it deadlocks.
 - `internal/label`: label PNG (1-bit, 360 dpi pHYs, QR via `rsc.io/qr`, Go fonts) and `.lbx` (STORE zip of label.xml,
   prop.xml, 32-bit BMPs; 24 mm tape, PT-P700 band of 18 mm).
 - `internal/server`: routes and auth (`server.go`), JSON API + labels (`api.go`), OAuth 2.1 AS (`oauth.go`),

@@ -326,6 +326,10 @@ func (s *Store) Suggest(name, category string, tags []string, limit int) ([]Sugg
 	if err != nil {
 		return nil, err
 	}
+	bag, err := bagID(s.db)
+	if err != nil {
+		return nil, err
+	}
 	score := map[int64]float64{}
 	similar := map[int64][]string{}
 	consider := func(itemID int64, w float64) {
@@ -334,6 +338,9 @@ func (s *Store) Suggest(name, category string, tags []string, limit int) ([]Sugg
 			return
 		}
 		loc := n.parent.Int64
+		if bag != 0 && (loc == bag || t.under(loc, bag)) {
+			return // the bag is no place to store things
+		}
 		score[loc] += w
 		if len(similar[loc]) < 5 && !contains(similar[loc], n.part.Name) {
 			similar[loc] = append(similar[loc], n.part.Name)

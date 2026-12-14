@@ -100,6 +100,24 @@ const T = {
   takeOutQ: ['Wohin kommt es? Du kannst es später wieder zurücklegen.', 'Where does it go? You can put it back later.'],
   attachedEv: ['gehört jetzt zu', 'attached'], accessoryEv: ['Zubehör', 'accessory'], 'taken outEv': ['herausgenommen', 'taken out'], detachedEv: ['gelöst', 'detached'],
   deletedEv: ['gelöscht', 'deleted'], in_useEv: ['', ''], lentEv: ['ausgeliehen', 'lent'], returnedEv: ['zurück', 'returned'], photoEv: ['Foto', 'photo'], codeEv: ['Code', 'code'], back: ['Zurück', 'Back'],
+  mergedEv: ['zusammengelegt', 'merged'],
+  bag: ['Rucksack', 'Bag'], packBag: ['Rucksack packen', 'Pack the bag'], toBag: ['In den Rucksack', 'Into the bag'], inBagShort: ['im Rucksack', 'in the bag'],
+  bagStartT: ['Rucksack packen', 'Pack the bag'], bagStartHint: ['Was du einpackst, ist danach wirklich im Rucksack – nicht mehr an seinem Platz. Am Ende packst du alles auf einmal aus, an einen Ort und für ein Projekt, oder legst es zurück.', 'What you pack is then really in the bag – no longer at its place. At the end you unpack everything at once, to one place and for a project, or put it back.'],
+  bagFor: ['für', 'for'], startPacking: ['Packen starten', 'Start packing'], bagThings: ['Sachen', 'things'], bagOpen: ['Öffnen', 'Open'],
+  bagEmpty: ['Der Rucksack ist leer. Such Sachen oder öffne Kisten und Orte – überall gibt es jetzt „In den Rucksack“.', 'The bag is empty. Search for things or open boxes and places – everywhere there is "Into the bag" now.'],
+  cameFrom: ['aus', 'from'], unknownFrom: ['Herkunft unbekannt', 'origin unknown'], putBackOne: ['Zurücklegen', 'Put back'],
+  unpackSel: ['Auswahl auspacken…', 'Unpack selection…'], unpackAll: ['Auspacken…', 'Unpack…'], returnAll: ['Alles zurücklegen', 'Put everything back'],
+  endPacking: ['Packen beenden', 'Stop packing'], changeProject: ['Projekt ändern', 'Change project'],
+  unpackT: ['Auspacken', 'Unpack'], unpackTo: ['Wohin?', 'Where to?'], pickPlaceBtn: ['Ort wählen…', 'Choose place…'], newPlaceBtn: ['Neuer Ort…', 'New place…'],
+  newPlaceName: ['Name des neuen Ortes, z. B. Bühne links', 'Name of the new place, e.g. stage left'], newPlaceIn: ['in Standort', 'in site'],
+  pickSite: ['In welchem Standort?', 'In which site?'], unpackGo: ['Auspacken', 'Unpack'], unpackProjectHint: ['Gegenstände werden für das Projekt als „in Benutzung“ markiert.', 'Items are marked "in use" for the project.'],
+  noPlaceYet: ['Noch kein Ort gewählt', 'No place chosen yet'], unpacked: ['Ausgepackt', 'Unpacked'], putBackDone: ['Zurückgelegt', 'Put back'],
+  notDone: ['Nicht erledigt', 'Not done'], bagClosed: ['Rucksack ist leer – Packen beendet.', 'The bag is empty – packing ended.'],
+  inBagNow: ['Im Rucksack', 'In the bag'], addedToBag: ['In den Rucksack', 'Into the bag'], howManyBag: ['Wie viele kommen in den Rucksack?', 'How many go into the bag?'],
+  busyBagQ: ['ist gerade in Benutzung oder verliehen. Trotzdem einpacken? (Das bleibt so.)', 'is in use or lent right now. Pack it anyway? (That stays as it is.)'],
+  returnAllQ: ['Alles im Rucksack an seinen alten Platz zurücklegen?', 'Put everything in the bag back where it came from?'], goesAlong: ['kommt mit', 'comes along'],
+  withProject: ['mit Projekt', 'with project'],
+  optional: ['optional', 'optional'],
 };
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
@@ -297,7 +315,7 @@ function childRows(children) {
   const add = (x, depth) => {
     const row = entryRow(x, depth ? { accessory: true } : undefined);
     if (depth > 1) row.style.paddingLeft = (18 + 22 * depth) + 'px';
-    out.push(row);
+    out.push(depth ? row : withBagBtn(x, row));
     if (depth < 8) for (const a of under[x.id] || []) add(a, depth + 1);
   };
   for (const x of children) if (!nested(x)) add(x, 0);
@@ -516,9 +534,11 @@ async function route() {
   if (parts[0] !== 's') $('q').value = '';
   searchSeq++; // drop results of a search still on its way
   const sv = $('searchview'); sv.hidden = true; sv.replaceChildren(); view().hidden = false;
+  await refreshBag();
   try {
     switch (parts[0]) {
       case undefined: return await home();
+      case 'bag': return await bagView();
       case 's': return await searchView(parts.slice(1).join('/'));
       case 'e': return await entryView(+parts[1]);
       case 'new': return await formView({ kind: parts[1], parent: params.get('parent'), code: params.get('code'), type: params.get('type'), goes: params.get('goes') });
@@ -551,7 +571,8 @@ async function home() {
   const [sites, hist, stats, loans, projects] = await Promise.all([api('GET', '/api/entries'), api('GET', '/api/history?limit=15'), api('GET', '/api/stats'), api('GET', '/api/loans'), api('GET', '/api/projects')]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: t('sites') }), h('span', { class: 'spacer' }),
     h('a', { class: 'btn small ghost', href: '#/projects', text: t('projects') }),
-    h('a', { class: 'btn small ghost', href: '#/types', text: t('types') }));
+    h('a', { class: 'btn small ghost', href: '#/types', text: t('types') }),
+    bagOn() ? h('a', { class: 'btn small ghost', href: '#/bag', text: t('bag') }) : h('button', { class: 'small ghost', text: t('packBag'), onclick: bagStartDialog }));
   const list = h('div', { class: 'list' }, sites.map((x) => entryRow(x)));
   if (!sites.length) list.append(h('div', { class: 'empty-li', text: t('noSites') }));
   const foot = h('div', { class: 'panel-foot' },
@@ -645,7 +666,7 @@ function setupSearch() {
 async function searchKids(q) {
   const [hits, types] = await Promise.all([api('GET', '/api/search?q=' + encodeURIComponent(q)), api('GET', '/api/types?limit=6&q=' + encodeURIComponent(q))]);
   const head = h('div', { class: 'panel-head' }, h('h3', { text: '„' + q + '“' }), h('span', { class: 'spacer' }), h('span', { class: 'meta', text: hits.length + ' ' + t('results') }));
-  const list = h('div', { class: 'list' }, hits.map((x) => entryRow(x, { showPath: true })));
+  const list = h('div', { class: 'list' }, hits.map((x) => withBagBtn(x, entryRow(x, { showPath: true }))));
   if (!hits.length) list.append(h('div', { class: 'empty-li', text: t('nothing') }));
   const kids = [];
   if (types.length) kids.push(panel(h('div', { class: 'panel-head' }, h('h3', { text: t('types') }), h('span', { class: 'spacer' }), h('a', { class: 'btn small ghost', href: '#/types', text: t('allTypes') })),
@@ -663,6 +684,7 @@ async function searchView(q) {
 // ---------- entry
 async function entryView(id) {
   const e = await api('GET', '/api/entries/' + id);
+  if (e.is_bag) { location.replace('#/bag'); return; }
   document.title = e.name + ' – ' + document.body.dataset.title;
   const title = h('div', { class: 'title' }, h('h2', { text: e.name }), e.code ? h('span', { class: 'codetag', text: e.code }) : null,
     h('span', { class: 'badge', text: t(e.kind) }));
@@ -676,6 +698,13 @@ async function entryView(id) {
     head.append(h('div', { class: 'note warn statusline' },
       h('span', {}, qty + t('inUse') + (proj ? ' · ' + t('forProject') + ' ' : ''), proj, (u.note ? ' – ' + u.note : '') + ' · ' + t('sinceW') + ' ' + fmtDate(u.since)),
       h('button', { class: 'small ghost', text: t('endUse'), onclick: async () => { try { await api('POST', `/api/uses/${u.id}/end`); route(); } catch (err) { fail(err); } } })));
+  }
+  if (e.in_bag) {
+    head.append(h('div', { class: 'note warn statusline' },
+      h('span', { text: t('inBagNow') + (e.bag_from && e.bag_from.length ? ' · ' + t('cameFrom') + ' ' + pathText(e.bag_from) : '') }),
+      h('span', { class: 'row' },
+        e.bag_from && e.bag_from.length ? h('button', { class: 'small ghost', text: t('putBackOne'), onclick: () => bagReturn([e.id]) }) : null,
+        h('a', { class: 'btn small ghost', href: '#/bag', text: t('bag') }))));
   }
   if (e.belongs_to) {
     const m = e.belongs_to;
@@ -742,6 +771,7 @@ async function entryView(id) {
   if (!e.children.length) more.push([t('del'), () => { closeDialog(); delEntry(e); }, 'danger']);
   const moreDialog = () => openDialog(e.name, h('div', { class: 'morelist' }, more.map(([label, fn, cls]) => h('button', { class: 'block' + (cls ? ' ' + cls : ''), text: label, onclick: fn }))));
   const actions = h('div', { class: 'actions' },
+    bagOn() && canBag(e) ? h('button', { class: 'small primary', text: t('toBag'), onclick: () => addToBag(e) }) : null,
     h('a', { class: 'btn small', href: '#/edit/' + id, text: t('edit') }),
     e.kind !== 'site' ? h('button', { class: 'small', onclick: () => moveDialog(e), text: t('move') }) : null,
     h('label', { class: 'btn small filepick' }, t('photo'), photoInput),
@@ -1838,6 +1868,190 @@ async function settingsView() {
 }
 
 // ---------- start
+// ---------- the bag (Rucksack): things taken out for a project, unpacked all at once
+let bagState = null;
+const bagOn = () => !!(bagState && bagState.open);
+async function refreshBag() {
+  try { bagState = await api('GET', '/api/bag'); } catch (err) { bagState = null; }
+  drawBagBar();
+}
+function drawBagBar() {
+  const bar = $('bagbar');
+  const on = bagOn() && !current.startsWith('/bag');
+  bar.hidden = !on;
+  document.body.classList.toggle('has-bagbar', on);
+  if (!on) { bar.replaceChildren(); return; }
+  const n = bagState.items.filter((x) => !(x.goes_with && x.attached && bagState.items.some((y) => y.id === x.goes_with))).length;
+  bar.replaceChildren(h('a', { class: 'bagbar-in', href: '#/bag' },
+    h('span', { class: 'bagbar-icon', 'aria-hidden': 'true', text: '◈' }),
+    h('span', { class: 'bagbar-text' }, h('strong', { text: bagState.name || t('bag') }),
+      h('span', { class: 'muted', text: ' · ' + n + ' ' + t('bagThings') + (bagState.project ? ' · ' + t('bagFor') + ' ' + bagState.project : '') })),
+    h('span', { class: 'btn small', text: t('bagOpen') })));
+}
+// in the bag already (directly or inside something in it)?
+function inBag(x) {
+  if (!bagState || !bagState.id) return false;
+  if (x.id === bagState.id || x.in_bag) return true;
+  return (x.path || []).some((p) => p.id === bagState.id) || bagState.items.some((y) => y.id === x.id);
+}
+const canBag = (x) => (x.kind === 'item' || x.kind === 'box') && !inBag(x);
+function withBagBtn(x, row) {
+  if (!bagOn() || !canBag(x)) return row;
+  const btn = h('button', { class: 'small', text: '+ ' + t('bag'), 'aria-label': t('toBag') + ': ' + x.name });
+  btn.onclick = async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (await addToBag(x, true)) { btn.textContent = '✓ ' + t('inBagShort'); btn.disabled = true; }
+  };
+  return h('div', { class: 'accrow' }, row, h('span', { class: 'accbtns' }, btn));
+}
+function askNumber(title, max, def) {
+  return new Promise((resolve) => {
+    const n = h('input', { type: 'number', min: '1', max: String(max), value: String(def), inputmode: 'numeric', 'aria-label': t('quantity') });
+    let done = false;
+    const go = () => { const v = parseInt(n.value || '0', 10); if (!(v >= 1 && v <= max)) { n.focus(); return; } done = true; closeDialog(); resolve(v); };
+    n.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
+    openDialog(title, h('div', { class: 'form' }, h('div', { class: 'field' }, h('label', { text: `${t('quantity')} (${max} ${t('avail')})` }), n),
+      h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('toBag'), onclick: go }))));
+    onDialogClosed(() => { if (!done) resolve(null); });
+    setTimeout(() => n.select(), 50);
+  });
+}
+// stay: true = keep the current view (search results), only refresh the bar
+async function addToBag(x, stay) {
+  const counted = x.quantity !== null && x.quantity !== undefined;
+  const busy = x.uses ? (x.uses.length || (x.loans || []).length) : (x.in_use || x.lent);
+  let qty = null;
+  if (counted) {
+    const free = x.uses ? freeUnits(x) : x.quantity - (x.used || 0) - (x.lent || 0);
+    if (free < 1) { if (!confirm(x.name + ' ' + t('busyBagQ'))) return false; } else {
+      qty = await askNumber(t('howManyBag') + ' – ' + x.name, free, free);
+      if (qty === null) return false;
+    }
+  } else if (busy && !confirm(x.name + ' ' + t('busyBagQ'))) return false;
+  try {
+    const r = await api('POST', '/api/bag/add', { id: x.id, quantity: qty });
+    toast(t('addedToBag') + ': ' + r.entry.name + (qty ? ' (' + qty + ')' : ''));
+    if (stay) await refreshBag(); else route();
+    return true;
+  } catch (err) { fail(err); return false; }
+}
+async function bagStartDialog(ev) {
+  if (ev) ev.preventDefault();
+  const pick = await projectPicker(bagState && bagState.project_id);
+  const go = async () => {
+    try { await api('POST', '/api/bag/start', pick.value()); closeDialog(); location.hash = '#/bag'; route(); } catch (err) { fail(err); }
+  };
+  openDialog(t('bagStartT'), h('div', { class: 'form' }, h('p', { class: 'muted', text: t('bagStartHint') }),
+    h('div', { class: 'field' }, h('label', { text: t('project') + ' (' + t('optional') + ')' }), pick.el),
+    h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: bagOn() ? t('save') : t('startPacking'), onclick: go }))));
+}
+function bagResultToast(r, verb) {
+  const parts = [];
+  if (r.done.length) parts.push(verb + ': ' + r.done.join(', ') + (r.to ? ' → ' + r.to : ''));
+  if (r.used && r.used.length) parts.push(t('inUse') + ' · ' + r.project);
+  if (r.closed) parts.push(t('bagClosed'));
+  if (r.skipped && r.skipped.length) toast(t('notDone') + ': ' + r.skipped.join('; '), true);
+  if (parts.length) toast(parts.join(' · '));
+}
+async function bagReturn(ids) {
+  try { bagResultToast(await api('POST', '/api/bag/return', { ids }), t('putBackDone')); route(); } catch (err) { fail(err); }
+}
+async function unpackDialog(ids) {
+  const pick = await projectPicker(bagState.project_id);
+  let to = null;
+  const where = h('span', { class: 'spacer', text: t('noPlaceYet') });
+  const setTo = (x) => { to = x; where.textContent = x ? pathText((x.path || []).concat([{ name: x.name }])) : t('noPlaceYet'); };
+  const choose = async () => {
+    const x = await pickLocation(t('unpackTo'), { kindOK: (l) => l.kind === 'place' || l.kind === 'box' || (l.kind === 'site' && l.direct) });
+    reopen(); if (x) setTo(x);
+  };
+  // a new place: first the site, then its name right here in the dialog
+  let newSite = null;
+  const newName = h('input', { placeholder: t('newPlaceName'), maxlength: '120', autocomplete: 'off', 'aria-label': t('newPlaceName') });
+  newName.classList.add('spacer');
+  const newIn = h('span', { class: 'muted' });
+  const create = async () => {
+    const n = newName.value.trim();
+    if (!n) { newName.focus(); return; }
+    try {
+      const x = await api('POST', '/api/entries', { kind: 'place', name: n, parent_id: newSite.id });
+      setTo(Object.assign(x, { path: (newSite.path || []).concat([{ name: newSite.name }]) }));
+      newRow.hidden = true; newName.value = '';
+    } catch (err) { fail(err); }
+  };
+  newName.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); create(); } });
+  const newRow = h('div', { class: 'field' }, newIn, h('div', { class: 'row' }, newName, h('button', { class: 'small', text: t('add'), onclick: create })));
+  newRow.hidden = true;
+  const newPlace = async () => {
+    const site = await pickLocation(t('pickSite'), { kindOK: (l) => l.kind === 'site' });
+    reopen();
+    if (!site) return;
+    newSite = site;
+    newIn.textContent = t('newPlaceIn') + ' ' + site.name + ':';
+    newRow.hidden = false;
+    setTimeout(() => newName.focus(), 50);
+  };
+  const go = async () => {
+    if (!to) { choose(); return; }
+    const v = pick.value();
+    const body = Object.assign({ to: to.id, ids }, Object.keys(v).length ? v : { no_project: true });
+    try { const r = await api('POST', '/api/bag/unpack', body); closeDialog(); bagResultToast(r, t('unpacked')); route(); } catch (err) { fail(err); }
+  };
+  const body = h('div', { class: 'form' },
+    h('div', { class: 'field' }, h('label', { text: t('unpackTo') }), h('div', { class: 'parentbox' }, where,
+      h('button', { class: 'small', text: t('pickPlaceBtn'), onclick: choose }), h('button', { class: 'small ghost', text: t('newPlaceBtn'), onclick: newPlace }))),
+    newRow,
+    h('div', { class: 'field' }, h('label', { text: t('project') }), pick.el, h('p', { class: 'muted', text: t('unpackProjectHint') })),
+    h('div', { class: 'row field' }, h('span', { class: 'spacer' }), h('button', { class: 'primary small', text: t('unpackGo'), onclick: go })));
+  const title = t('unpackT') + (ids && ids.length ? ' (' + ids.length + ')' : '');
+  // the place picker uses the same dialog: put this one back afterwards, keeping what was chosen
+  const reopen = () => { openDialog(title, body); };
+  reopen();
+}
+async function bagView() {
+  document.title = t('bag') + ' – ' + document.body.dataset.title;
+  const b = bagState || { items: [], open: false };
+  const items = b.items;
+  const ids = new Set(items.map((x) => x.id));
+  const nested = (x) => x.goes_with && x.attached && ids.has(x.goes_with);
+  const under = {};
+  for (const x of items) if (nested(x)) (under[x.goes_with] = under[x.goes_with] || []).push(x);
+  const checks = [];
+  const list = h('div', { class: 'list' });
+  const addRow = (x, depth) => {
+    const row = entryRow(Object.assign({}, x, { path: [] }), depth ? { accessory: true } : undefined);
+    const from = x.from && x.from.length ? t('cameFrom') + ' ' + pathText(x.from) : depth ? t('goesAlong') : t('unknownFrom');
+    const sub = row.querySelector('.sub');
+    if (sub) sub.textContent = from + ' · ' + sub.textContent; else row.querySelector('.main').append(h('span', { class: 'sub', text: from }));
+    if (depth) { row.style.paddingLeft = (18 + 22 * depth) + 'px'; list.append(row); } else {
+      const cb = h('input', { type: 'checkbox', 'aria-label': x.name });
+      cb.dataset.id = String(x.id);
+      checks.push(cb);
+      list.append(h('div', { class: 'accrow' }, h('label', { class: 'bagcheck' }, cb), row, h('span', { class: 'accbtns' },
+        x.from && x.from.length ? h('button', { class: 'small ghost', text: t('putBackOne'), onclick: () => bagReturn([x.id]) }) : null)));
+    }
+    for (const a of under[x.id] || []) addRow(a, depth + 1);
+  };
+  for (const x of items) if (!nested(x)) addRow(x, 0);
+  if (!items.length) list.append(h('div', { class: 'empty-li', text: t('bagEmpty') }));
+  const selected = () => checks.filter((c) => c.checked).map((c) => +c.dataset.id);
+  const unpackBtn = h('button', { class: 'primary', text: t('unpackAll'), onclick: () => unpackDialog(selected()) });
+  const sync = () => { unpackBtn.textContent = selected().length ? t('unpackSel') : t('unpackAll'); };
+  checks.forEach((c) => c.addEventListener('change', sync));
+  const head = h('div', { class: 'panel-head' }, h('h3', { text: b.name || t('bag') }), h('span', { class: 'meta', text: String(checks.length) }),
+    b.project ? h('a', { class: 'tag', href: '#/p/' + b.project_id, text: t('bagFor') + ' ' + b.project }) : null,
+    h('span', { class: 'spacer' }), b.open ? h('button', { class: 'small ghost', text: t('changeProject'), onclick: bagStartDialog }) : null);
+  const foot = h('div', { class: 'panel-foot' }, h('span', { class: 'spacer' }));
+  if (items.length) {
+    foot.append(h('button', { class: 'ghost', text: t('returnAll'), onclick: () => { if (confirm(t('returnAllQ'))) bagReturn([]); } }), unpackBtn);
+  } else if (b.open) {
+    foot.append(h('button', { class: 'ghost', text: t('endPacking'), onclick: async () => { try { await api('POST', '/api/bag/close'); location.hash = '#/'; } catch (err) { fail(err); } } }));
+  } else {
+    foot.append(h('button', { class: 'primary', text: t('packBag'), onclick: bagStartDialog }));
+  }
+  render(panel(head, b.open || items.length ? null : h('p', { class: 'panel-body muted', text: t('bagStartHint') }), list, foot));
+}
+
 function start() {
   $('nav-settings').textContent = t('settings');
   $('nav-connect').textContent = t('connect');
