@@ -59,10 +59,14 @@ func TestNameFromPhoto(t *testing.T) {
 	for _, c := range []struct {
 		answer, wantName string
 		wantType         bool
+		wantPorts        string
 	}{
-		{`{"name":"Schreibtischlampe","type_id":` + itoa(*lamp.TypeID) + `}`, "Schreibtischlampe", true},
-		{`{"name":"Akkuschrauber","type_id":999}`, "Akkuschrauber", false}, // an id the user doesn't have is dropped
-		{`{"name":"Kabel","type_id":null}`, "Kabel", false},
+		{`{"name":"Schreibtischlampe","type_id":` + itoa(*lamp.TypeID) + `,"ports":[]}`, "Schreibtischlampe", true, ""},
+		{`{"name":"Akkuschrauber","type_id":999,"ports":[]}`, "Akkuschrauber", false, ""}, // an id the user doesn't have is dropped
+		// known standards (also by alias) pass with their canonical name, invented ones and bad sides are dropped
+		{`{"name":"USB-Hub","type_id":null,"ports":[{"standard":"usb c","side":"plug","count":1},{"standard":"USB-A","side":"socket","count":4},
+			{"standard":"Flux-Kompensator","side":"socket","count":1},{"standard":"HDMI","side":"sideways","count":1},{"standard":"USB-A","side":"socket","count":2}]}`,
+			"USB-Hub", false, "USB-C|plug|1,USB-A|socket|4"},
 	} {
 		var seen namer.Request
 		wk := fakeWorker(t, c.answer, &seen)
@@ -77,7 +81,14 @@ func TestNameFromPhoto(t *testing.T) {
 		if r.StatusCode != 200 || got.Name != c.wantName || (got.Type != nil) != c.wantType {
 			t.Fatalf("%s → %d %s", c.answer, r.StatusCode, b)
 		}
-		if !strings.Contains(seen.Prompt, "Schreibtischlampe") || seen.Image == "" || len(seen.Schema) == 0 {
+		var ps []string
+		for _, p := range got.Ports {
+			ps = append(ps, p.Standard+"|"+p.Side+"|"+itoa(int64(p.Count)))
+		}
+		if strings.Join(ps, ",") != c.wantPorts {
+			t.Fatalf("ports %v, want %s", ps, c.wantPorts)
+		}
+		if !strings.Contains(seen.Prompt, "Schreibtischlampe") || !strings.Contains(seen.Prompt, "IEC C13/C14") || seen.Image == "" || len(seen.Schema) == 0 {
 			t.Fatalf("worker got %+v", seen.Prompt)
 		}
 	}

@@ -121,7 +121,7 @@ const T = {
   optional: ['optional', 'optional'],
   photoSugBusy: ['Schaue mir das Foto an …', 'Looking at the photo …'], photoSugName: ['Vorschlag', 'Suggestion'],
   photoSugType: ['Hast du schon', 'You already have'], photoSugNone: ['Kein Vorschlag', 'No suggestion'], take: ['Übernehmen', 'Use'],
-  photoSugHave: ['vorhanden', 'in stock'],
+  photoSugHave: ['vorhanden', 'in stock'], photoSugPorts: ['Anschlüsse', 'Ports'], portsAdded: ['Anschlüsse eingetragen', 'Ports added'],
 };
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
@@ -1320,12 +1320,30 @@ async function formView(o) {
           h('span', { class: 'why', text: [res.type.category, res.type.items ? res.type.items + '× ' + t('photoSugHave') : '', t('take')].filter(Boolean).join(' · ') }))));
       }
       if (!res.type || res.type.name.toLowerCase() !== res.name.toLowerCase()) {
-        photoSug.append(h('button', { type: 'button', class: 'small', onclick: () => {
+        const nameBtn = h('button', { type: 'button', class: 'small', onclick: () => {
           f.name.value = res.name;
           if (selType && selType.name.toLowerCase() !== res.name.toLowerCase()) { selType = null; showType(); }
           loadSug();
-          photoSug.replaceChildren();
-        } }, h('span', {}, h('span', { text: t('photoSugName') + ': ' + res.name }), h('br'), h('span', { class: 'why', text: t('take') }))));
+          nameBtn.remove();
+        } }, h('span', {}, h('span', { text: t('photoSugName') + ': ' + res.name }), h('br'), h('span', { class: 'why', text: t('take') })));
+        photoSug.append(nameBtn);
+      }
+      // the thing's ports (known standards only) – into the ports list of the new type, on a tap
+      const sugPorts = (res.ports || []).filter((p) => p.standard);
+      let portsBtn = null;
+      if (sugPorts.length) {
+        portsBtn = h('button', { type: 'button', class: 'small', onclick: () => {
+          const have = new Set([...ports.querySelectorAll('.portrow')].map((r) => (r.querySelector('input').value.trim().toLowerCase() + '|' + r.querySelector('select').value)));
+          for (const p of sugPorts) {
+            if (have.has(p.standard.toLowerCase() + '|' + p.side)) continue;
+            const empty = [...ports.querySelectorAll('.portrow')].find((r) => !r.querySelector('input').value.trim());
+            if (empty) empty.remove();
+            addPort(p);
+          }
+          toast(t('portsAdded') + ': ' + sugPorts.map(portLabel).join(', '));
+          portsBtn.remove();
+        } }, h('span', {}, h('span', { text: t('photoSugPorts') + ': ' + sugPorts.map(portLabel).join(', ') }), h('br'), h('span', { class: 'why', text: t('take') })));
+        photoSug.append(portsBtn);
       }
     } catch (err) {
       if (my === sugSeq) photoSug.replaceChildren(h('span', { class: 'meta', text: t('photoSugNone') }));

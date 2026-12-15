@@ -86,7 +86,7 @@ UI, the API and the OAuth consent page `/authorize` – belongs behind the sign-
 
 ## Name from a photo (optional)
 
-While adding an item, its first photo can suggest a name – and one of your existing types if it is the same kind of
+While adding an item, its first photo can suggest a name, its ports (known standards only) – and one of your existing types if it is the same kind of
 thing. Nothing is filled in until you tap the suggestion. The model runs in a second container, `wohin worker`
 (image `ghcr.io/yniverz/wohin-worker`: Claude Code in headless mode without tools), so wohin itself never holds the
 model's credentials. The photo (downscaled to 1024 px) and the names of your types go to the model.
