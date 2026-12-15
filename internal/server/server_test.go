@@ -138,7 +138,7 @@ func TestAuthAndAPI(t *testing.T) {
 }
 
 func TestOAuthAndMCP(t *testing.T) {
-	ts, _ := setup(t)
+	ts, st := setup(t)
 	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"site","name":"Home"}`})
 	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"place","name":"Room","parent_id":1}`})
 	do(t, ts, req{method: "POST", path: "/api/entries", user: me, body: `{"kind":"item","name":"USB-C Ladekabel","parent_id":2}`})
@@ -242,6 +242,29 @@ func TestOAuthAndMCP(t *testing.T) {
 	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_standards","arguments":{"query":"midi"}}}`})
 	if !strings.Contains(body, "MIDI (DIN 5-pol)") || !strings.Contains(body, "Diodenbuchse") {
 		t.Fatal("standards query", body)
+	}
+	// loose stock + merging through MCP
+	for i, c := range []struct{ call, want string }{
+		{`{"name":"add_entry","arguments":{"kind":"item","name":"Cinch cable","parent":"2","bulk":true}}`, `"added"`},
+		{`{"name":"search_inventory","arguments":{"query":"Cinch"}}`, `"many": true`},
+		{`{"name":"add_entry","arguments":{"kind":"item","name":"Cinch cable red","parent":"2","quantity":2}}`, `"added"`},
+	} {
+		_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, 40+i, c.call)})
+		if !strings.Contains(strings.ReplaceAll(body, `\"`, `"`), c.want) || strings.Contains(body, `"isError":true`) {
+			t.Fatal(c.call, body)
+		}
+	}
+	var stock, red int64
+	for _, h := range func() []store.Hit { hs, _ := st.Search("Cinch", "", 10); return hs }() {
+		if h.Bulk {
+			stock = h.ID
+		} else {
+			red = h.ID
+		}
+	}
+	_, body = do(t, ts, req{method: "POST", path: "/mcp", hdr: bearer, body: fmt.Sprintf(`{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"merge_entry","arguments":{"entry":"%d","into":"%d"}}}`, red, stock)})
+	if !strings.Contains(body, "now many") || !strings.Contains(body, `type \"Cinch cable red\" deleted`) {
+		t.Fatal("merge", body)
 	}
 	// the bag: start, take entry 3, see where it came from, put it back
 	for i, c := range []struct{ call, want string }{

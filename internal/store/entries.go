@@ -26,7 +26,8 @@ type Entry struct {
 	Description string   `json:"description,omitempty"`
 	Category    string   `json:"category,omitempty"`
 	Tags        []string `json:"tags"`
-	Quantity    *int64   `json:"quantity"` // nil = a single thing, not counted
+	Quantity    *int64   `json:"quantity"` // nil = a single thing, not counted (or loose stock, see Bulk)
+	Bulk        bool     `json:"bulk"`     // items: loose stock ("many") – there are some, nobody counts; never in use, lent or packed
 	Unit        string   `json:"unit,omitempty"`
 	Props       []Prop   `json:"props"`
 	Notes       string   `json:"notes,omitempty"`
@@ -59,6 +60,7 @@ type Summary struct {
 	Code     string     `json:"code,omitempty"`
 	Category string     `json:"category,omitempty"`
 	Quantity *int64     `json:"quantity"`
+	Bulk     bool       `json:"bulk,omitempty"` // loose stock ("many")
 	Unit     string     `json:"unit,omitempty"`
 	Children int        `json:"children"`
 	Thumb    string     `json:"thumb,omitempty"` // file of the first photo's thumbnail
@@ -124,7 +126,7 @@ type Full struct {
 	BagFrom  []PathPart `json:"bag_from,omitempty"`      // … and came from there (the place itself last)
 }
 
-const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label, goes_with, attached`
+const entryCols = `id, kind, parent_id, name, code, description, category, tags, quantity, unit, props, notes, created, updated, in_use, in_use_note, in_use_since, direct, type_id, label, goes_with, attached, bulk`
 
 func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
@@ -133,10 +135,10 @@ func scanEntry(sc interface{ Scan(...any) error }) (Entry, error) {
 	var tags, props string
 	var inUse, direct int
 	var since, typeID, goesWith sql.NullInt64
-	var attached int
+	var attached, bulk int
 	err := sc.Scan(&e.ID, &e.Kind, &parent, &e.Name, &code, &e.Description, &e.Category, &tags, &qty, &e.Unit, &props,
-		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct, &typeID, &e.Label, &goesWith, &attached)
-	e.InUse, e.UseSince, e.Direct, e.Attached = inUse == 1, since.Int64, direct == 1, attached == 1
+		&e.Notes, &e.Created, &e.Updated, &inUse, &e.UseNote, &since, &direct, &typeID, &e.Label, &goesWith, &attached, &bulk)
+	e.InUse, e.UseSince, e.Direct, e.Attached, e.Bulk = inUse == 1, since.Int64, direct == 1, attached == 1, bulk == 1
 	if goesWith.Valid {
 		g := goesWith.Int64
 		e.GoesWith = &g
@@ -269,6 +271,12 @@ func (e *Entry) clean() error {
 	}
 	if e.Kind == KindSite || e.Kind == KindPlace {
 		e.Quantity, e.Unit = nil, ""
+	}
+	if e.Kind != KindItem {
+		e.Bulk = false
+	}
+	if e.Bulk {
+		e.Quantity = nil // "many" is not a number
 	}
 	return nil
 }
@@ -543,10 +551,13 @@ func (s *Store) Create(n NewEntry, actor string) (Entry, error) {
 		}
 		e.TypeID, e.Label, e.Ports = nil, "", []Port{}
 	}
-	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label, goes_with, attached)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if e.Bulk && (e.GoesWith != nil || e.InUse) {
+		return e, userErr("loose stock (\"many\") cannot belong to an item or be in use – add one single piece for that")
+	}
+	res, err := tx.Exec(`INSERT INTO entries(kind, parent_id, name, code, code_norm, description, category, tags, quantity, unit, props, notes, created, updated, direct, type_id, label, goes_with, attached, bulk)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.Kind, nullInt(e.ParentID), e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category,
-		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label, nullInt(e.GoesWith), boolInt(e.Attached))
+		tags, nullInt(e.Quantity), e.Unit, props, e.Notes, now, now, boolInt(e.Direct), typeID, e.Label, nullInt(e.GoesWith), boolInt(e.Attached), boolInt(e.Bulk))
 	if err != nil {
 		return e, err
 	}
@@ -615,6 +626,7 @@ type Patch struct {
 	Tags        *[]string `json:"tags"`
 	Quantity    *int64    `json:"quantity"`
 	Counted     *bool     `json:"counted"` // false = not counted (quantity becomes null)
+	Bulk        *bool     `json:"bulk"`    // items: true = loose stock ("many", no number); false = back to a single thing / counted
 	Unit        *string   `json:"unit"`
 	Props       *[]Prop   `json:"props"`
 	Notes       *string   `json:"notes"`
@@ -703,6 +715,30 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		e.Props = *p.Props
 		changed = append(changed, "properties")
 	}
+	wasBulk := e.Bulk
+	if p.Bulk != nil && *p.Bulk && !e.Bulk {
+		if e.Kind != KindItem && (p.Kind == nil || *p.Kind != KindItem) {
+			return e, userErr("only items can be loose stock (\"many\")")
+		}
+		if e.GoesWith != nil {
+			return e, userErr("%q belongs to an item – loose stock (\"many\") is for loose things only", e.Name)
+		}
+		if busy, err := busyText(tx, e); err != nil {
+			return e, err
+		} else if busy != "" {
+			return e, userErr("%q: %s – end that first, loose stock is not tracked", e.Name, busy)
+		}
+		var accs int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM entries WHERE goes_with = ?`, id).Scan(&accs); err != nil {
+			return e, err
+		}
+		if accs > 0 {
+			return e, userErr("%q has accessories – loose stock (\"many\") cannot", e.Name)
+		}
+		e.Bulk, e.Quantity = true, nil
+	} else if p.Bulk != nil && !*p.Bulk && e.Bulk {
+		e.Bulk = false
+	}
 	if p.Counted != nil && !*p.Counted {
 		if e.Quantity != nil {
 			changed = append(changed, "quantity")
@@ -711,6 +747,10 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	} else if p.Quantity != nil && (e.Quantity == nil || *e.Quantity != *p.Quantity) {
 		q := *p.Quantity
 		e.Quantity = &q
+		e.Bulk = false // a number ends "many"
+		changed = append(changed, "quantity")
+	}
+	if e.Bulk != wasBulk && !contains(changed, "quantity") {
 		changed = append(changed, "quantity")
 	}
 	if p.Kind != nil && *p.Kind != e.Kind {
@@ -826,9 +866,12 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	if e.Kind == KindItem {
 		tags, desc, props = "[]", "", "[]" // shared fields live on the type
 	}
-	_, err = tx.Exec(`UPDATE entries SET kind=?, name=?, code=?, code_norm=?, description=?, category=?, tags=?, quantity=?, unit=?, props=?, notes=?, updated=?, type_id=?, label=? WHERE id=?`,
+	if e.Kind != KindItem {
+		e.Bulk = false
+	}
+	_, err = tx.Exec(`UPDATE entries SET kind=?, name=?, code=?, code_norm=?, description=?, category=?, tags=?, quantity=?, unit=?, props=?, notes=?, updated=?, type_id=?, label=?, bulk=? WHERE id=?`,
 		e.Kind, e.Name, nullStr(e.Code), nullStr(NormalizeCode(e.Code)), desc, e.Category, tags,
-		nullInt(e.Quantity), e.Unit, props, e.Notes, e.Updated, nullInt(e.TypeID), e.Label, id)
+		nullInt(e.Quantity), e.Unit, props, e.Notes, e.Updated, nullInt(e.TypeID), e.Label, boolInt(e.Bulk), id)
 	if err != nil {
 		return e, err
 	}
@@ -848,7 +891,7 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 	action := "edited"
 	if len(changed) == 1 && changed[0] == "quantity" {
 		action = "quantity"
-		detail = fmt.Sprintf("%s → %s", qtyText(old.Quantity), qtyText(e.Quantity))
+		detail = fmt.Sprintf("%s → %s", qtyTextB(old.Quantity, old.Bulk), qtyTextB(e.Quantity, e.Bulk))
 	}
 	if old.Name != e.Name {
 		detail += fmt.Sprintf(" (was %q)", old.Name)
@@ -857,6 +900,13 @@ func (s *Store) Update(id int64, p Patch, actor string) (Entry, error) {
 		return e, err
 	}
 	return e, tx.Commit()
+}
+
+func qtyTextB(q *int64, bulk bool) string {
+	if bulk {
+		return "many"
+	}
+	return qtyText(q)
 }
 
 func qtyText(q *int64) string {
@@ -871,6 +921,9 @@ func (s *Store) AdjustQuantity(id, delta int64, actor string) (Entry, error) {
 	e, err := s.Get(id)
 	if err != nil {
 		return e, err
+	}
+	if e.Bulk {
+		return e, userErr("%q is loose stock (\"many\") – it is not counted", e.Name)
 	}
 	q := int64(0)
 	if e.Quantity != nil {
@@ -1116,16 +1169,16 @@ const summaryCols = `e.id, e.kind, e.name, COALESCE(e.code, ''), e.category, e.q
 	COALESCE((SELECT g.name || CASE WHEN g.label != '' THEN ' (' || g.label || ')' ELSE '' END FROM entries g WHERE g.id = e.goes_with), ''),
 	(SELECT COUNT(*) FROM entries a WHERE a.goes_with = e.id),
 	(SELECT COUNT(*) FROM entries c WHERE c.parent_id = e.id),
-	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), '')`
+	COALESCE((SELECT file FROM photos p WHERE p.entry_id = e.id ORDER BY pos, id LIMIT 1), ''), e.bulk`
 
 func scanSummary(sc interface{ Scan(...any) error }, extra ...any) (Summary, error) {
 	var x Summary
 	var qty sql.NullInt64
-	var inUse, direct, attached int
+	var inUse, direct, attached, bulk int
 	dest := append([]any{&x.ID, &x.Kind, &x.Name, &x.Code, &x.Category, &qty, &x.Unit, &x.Label, &x.TypeID, &direct, &inUse, &x.UseNote, &x.Lent, &x.LentTo, &x.Due, &x.Used,
-		&x.GoesWith, &attached, &x.MainName, &x.Accs, &x.Children, &x.Thumb}, extra...)
+		&x.GoesWith, &attached, &x.MainName, &x.Accs, &x.Children, &x.Thumb, &bulk}, extra...)
 	err := sc.Scan(dest...)
-	x.InUse, x.Direct, x.Attached = inUse == 1, direct == 1, attached == 1
+	x.InUse, x.Direct, x.Attached, x.Bulk = inUse == 1, direct == 1, attached == 1, bulk == 1
 	x.Overdue = x.Due != "" && x.Due < today()
 	if qty.Valid {
 		q := qty.Int64

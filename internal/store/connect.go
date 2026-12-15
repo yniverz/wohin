@@ -151,6 +151,9 @@ func (s *Store) FindConnection(from, to Endpoint, opts ConnectOptions) ([]Connec
 		if sum.Quantity != nil {
 			pc.avail = int(*sum.Quantity)
 		}
+		if sum.Bulk {
+			pc.avail = 99 // loose stock: there are always some
+		}
 		if len(sum.Path) > 0 {
 			pc.site = sum.Path[0].ID
 		}

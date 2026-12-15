@@ -17,6 +17,9 @@ const T = {
   cancel: ['Abbrechen', 'Cancel'], name: ['Name', 'Name'], code: ['Code', 'Code'], category: ['Kategorie', 'Category'],
   tags: ['Tags (mit Komma getrennt)', 'Tags (comma separated)'], quantity: ['Menge', 'Quantity'], unit: ['Einheit', 'Unit'],
   counted: ['Wird gezählt (z. B. Schrauben, Batterien)', 'Counted (e.g. screws, batteries)'],
+  qtyMode: ['Menge', 'Amount'], qmSingle: ['Einzelstück', 'Single thing'], qmCounted: ['Gezählt (z. B. Schrauben, Batterien)', 'Counted (e.g. screws, batteries)'],
+  qmMany: ['Viele – nicht gezählt (z. B. Kabel in einer Kabelkiste)', 'Many – not counted (e.g. cables in a cable box)'], many: ['viele', 'many'],
+  manyHint: ['Lose Ware: es sind welche da, niemand zählt. Einfach eins nehmen – das wird nicht erfasst.', 'Loose stock: there are some, nobody counts. Just take one – that is not tracked.'],
   description: ['Was gehört hier hinein?', 'What belongs here?'], descItem: ['Beschreibung', 'Description'], notes: ['Notizen', 'Notes'],
   props: ['Eigenschaften', 'Properties'], addProp: ['Eigenschaft hinzufügen', 'Add property'], key: ['z. B. Länge', 'e.g. length'],
   value: ['z. B. 2 m', 'e.g. 2 m'], where: ['Wo?', 'Where?'], choose: ['Auswählen', 'Choose'],
@@ -278,6 +281,7 @@ function statusTags(x) {
 }
 
 function qtyText(e) {
+  if (e.bulk) return t('many');
   if (e.quantity === null || e.quantity === undefined) return '';
   return e.quantity + (e.unit ? ' ' + e.unit : '×');
 }
@@ -624,7 +628,7 @@ function detailText(ev) {
     case 'photo': return d === 'photo added' ? 'Foto hinzugefügt' : d === 'photo removed' ? 'Foto entfernt' : d;
     case 'code': return d.replace(/^alias (.*) added$/, 'Code $1 verknüpft').replace(/^alias (.*) removed$/, 'Code $1 entfernt');
     case 'in_use': return d.replace(/no longer in use/, 'nicht mehr in Benutzung').replace(/in use for /, 'in Benutzung für ').replace(/(^|\d+ )in use/, '$1in Benutzung');
-    case 'quantity': return d.replace(/not counted/g, 'nicht gezählt').replace(/\((\d+) left\)$/, '(noch $1)').replace(/^\+(\d+) from /, '+$1 aus ');
+    case 'quantity': return d.replace(/not counted/g, 'nicht gezählt').replace(/\bmany\b/g, 'viele').replace(/\((\d+) left\)$/, '(noch $1)').replace(/^\+(\d+) from /, '+$1 aus ');
     case 'attached': return d.replace(/^put back with /, 'zurückgelegt zu ').replace(/^to /, '');
     case 'taken out': return d.replace(/^of (.*) \(still belongs to it\)/, 'aus $1 (gehört weiterhin dazu)');
     case 'detached': return d.replace(/^no longer belongs to /, 'gehört nicht mehr zu ').replace(/\(it was deleted\)/, '(gelöscht)').replace(/\(it is no longer an item\)/, '(kein Gegenstand mehr)');
@@ -748,6 +752,7 @@ async function entryView(id) {
       h('span', { text: `${holderText(l.holder)}${qty} · ${t('sinceW')} ${fmtDate(l.since)}${due}${l.note ? ' – ' + l.note : ''}` }),
       h('button', { class: 'small ghost', text: t('giveBack'), onclick: async () => { try { await api('POST', `/api/loans/${l.id}/return`); toast(t('saved')); route(); } catch (err) { fail(err); } } })));
   }
+  if (e.bulk) head.append(h('div', { class: 'note statusline' }, h('span', {}, h('span', { class: 'tag', text: t('many') }), ' ' + t('manyHint'))));
   if (e.quantity !== null && e.quantity !== undefined) {
     const n = h('span', { class: 'n', text: e.quantity });
     const step = async (d) => {
@@ -798,7 +803,7 @@ async function entryView(id) {
     e.kind === 'item' && freeUnits(e) > 0 ? h('button', { class: 'small', text: t('takeAlong'), onclick: async () => {
       try { alongToast(await api('POST', `/api/entries/${id}/uses`, { project: 'me', quantity: e.quantity !== null && e.quantity !== undefined ? freeUnits(e) : null })); route(); } catch (err) { fail(err); }
     } }) : null,
-    (e.kind === 'item' || e.kind === 'box') && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
+    (e.kind === 'item' || e.kind === 'box') && !e.bulk && !(e.quantity === null && (e.loans || []).length) ? h('button', { class: 'small', onclick: () => lendDialog(e), text: t('lend') }) : null,
     e.kind === 'item' && e.quantity !== null && e.quantity !== undefined && freeUnits(e) > 0 ? h('button', { class: 'small', onclick: () => moveSomeDialog(e), text: t('moveSome') }) : null,
     h('button', { class: 'small', onclick: moreDialog, text: t('more') }));
   head.append(actions);
@@ -1183,7 +1188,9 @@ async function formView(o) {
   const tagList = h('datalist', { id: 'tagl' }, voc.tags.map((c) => h('option', { value: c })));
   f.tags = h('input', { value: e.tags.join(', '), list: 'tagl', autocomplete: 'off' });
   f.code = h('input', { value: e.code || '', autocomplete: 'off', maxlength: '40', placeholder: e.kind === 'box' && !editing ? t('autoCode') : '' });
-  f.counted = h('input', { type: 'checkbox', checked: e.quantity !== null && e.quantity !== undefined });
+  f.qmode = h('select', { 'aria-label': t('qtyMode') },
+    [['single', t('qmSingle')], ['counted', t('qmCounted')], ['many', t('qmMany')]].map(([v, l]) => h('option', { value: v, text: l })));
+  f.qmode.value = e.bulk ? 'many' : (e.quantity !== null && e.quantity !== undefined ? 'counted' : 'single');
   f.quantity = h('input', { type: 'number', min: '0', inputmode: 'numeric', value: e.quantity ?? 1 });
   f.unit = h('input', { value: e.unit || '', placeholder: DE ? 'Stk., m …' : 'pcs, m …', maxlength: '20' });
   f.description = h('textarea', { rows: '2' }); f.description.value = e.description || '';
@@ -1201,9 +1208,9 @@ async function formView(o) {
   f.kind = h('select', {}, ['place', 'box', 'item'].map((k) => h('option', { value: k, text: t(k), selected: k === e.kind })));
 
   const qtyFields = h('div', { class: 'qtyrow' }, field(t('quantity'), f.quantity));
-  const qtyBox = h('div', {}, h('label', { class: 'check' }, f.counted, t('counted')), qtyFields);
-  const syncQty = () => { qtyFields.hidden = !f.counted.checked; };
-  f.counted.addEventListener('change', syncQty);
+  const qtyBox = h('div', {}, h('label', { text: t('qtyMode') }), f.qmode, qtyFields);
+  const syncQty = () => { qtyFields.hidden = f.qmode.value !== 'counted'; };
+  f.qmode.addEventListener('change', syncQty);
   syncQty();
 
   const props = h('div', { class: 'props' });
@@ -1444,7 +1451,8 @@ async function formView(o) {
         const pv = usePick.value();
         if (pv.project_id) item.in_use_project_id = pv.project_id; else if (pv.project) item.in_use_project = pv.project;
       }
-      if (f.counted.checked) item.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
+      if (f.qmode.value === 'counted') item.quantity = Math.max(0, parseInt(f.quantity.value || '0', 10));
+      if (f.qmode.value === 'many') item.bulk = true;
       const typed = f.name.value.trim();
       if (selType && selType.name.toLowerCase() === typed.toLowerCase()) {
         if (!editing || selType.id !== e.type_id) item.type_id = selType.id;
@@ -1474,7 +1482,8 @@ async function formView(o) {
       let id;
       if (editing) {
         const patch = Object.assign({}, body);
-        if (isItem && !f.counted.checked) { patch.counted = false; delete patch.quantity; }
+        if (isItem && f.qmode.value === 'single') { patch.counted = false; patch.bulk = false; delete patch.quantity; }
+        if (isItem && f.qmode.value === 'many') { patch.bulk = true; delete patch.quantity; }
         if (e.kind !== 'site') patch.kind = f.kind.value;
         if (e.kind === 'site') delete patch.code;
         const x = await api('PATCH', '/api/entries/' + e.id, patch);
@@ -1656,6 +1665,7 @@ function propsEditor(initial) {
 // ---------- in use / lend
 // how many units of an item are free (not lent, not in use)
 function freeUnits(e) {
+  if (e.bulk) return 0; // loose stock is never taken out piece by piece
   const lent = (e.loans || []).reduce((n, l) => n + (l.quantity || 1), 0);
   const used = (e.uses || []).reduce((n, u) => n + (u.quantity || 1), 0);
   if (e.quantity === null || e.quantity === undefined) return lent || used ? 0 : 1;
@@ -1986,7 +1996,7 @@ function inBag(x) {
   if (x.id === bagState.id || x.in_bag) return true;
   return (x.path || []).some((p) => p.id === bagState.id) || bagState.items.some((y) => y.id === x.id);
 }
-const canBag = (x) => (x.kind === 'item' || x.kind === 'box') && !inBag(x);
+const canBag = (x) => (x.kind === 'item' || x.kind === 'box') && !x.bulk && !inBag(x);
 function withBagBtn(x, row) {
   if (!bagOn() || !canBag(x)) return row;
   const btn = h('button', { class: 'small', text: '+ ' + t('bag'), 'aria-label': t('toBag') + ': ' + x.name });

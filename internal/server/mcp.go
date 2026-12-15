@@ -91,6 +91,7 @@ var entryFields = map[string]any{
 	"category":    str,
 	"tags":        map[string]any{"type": "array", "items": str},
 	"quantity":    map[string]any{"type": "integer", "description": "for counted things (screws, batteries); omit for single things"},
+	"bulk":        map[string]any{"type": "boolean", "description": "items: loose stock (\"many\") – there are some, nobody counts (e.g. cinch cables in the cinch box). Never in use, lent or packed; a number ends it, bulk=false makes it a single thing again"},
 	"unit":        map[string]any{"type": "string", "description": "unit of the quantity, e.g. pcs, m"},
 	"description": map[string]any{"type": "string", "description": "for places/boxes: what belongs there (helps future placement)"},
 	"notes":       str,
@@ -249,6 +250,7 @@ type mcpSummary struct {
 	Code     string `json:"code,omitempty"`
 	Category string `json:"category,omitempty"`
 	Quantity *int64 `json:"quantity,omitempty"`
+	Many     bool   `json:"many,omitempty"` // loose stock, not counted
 	Unit     string `json:"unit,omitempty"`
 	Contains int    `json:"contains,omitempty"`
 	Location string `json:"location,omitempty"`
@@ -284,7 +286,7 @@ func statusText(x store.Summary) (inUse, lent string) {
 
 func summarize(x store.Summary) mcpSummary {
 	u, l := statusText(x)
-	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Label: x.Label, TypeID: x.TypeID, Code: x.Code, Category: x.Category, Quantity: x.Quantity,
+	return mcpSummary{ID: x.ID, Kind: x.Kind, Name: x.Name, Label: x.Label, TypeID: x.TypeID, Code: x.Code, Category: x.Category, Quantity: x.Quantity, Many: x.Bulk,
 		Unit: x.Unit, Contains: x.Children, Location: pathText(x.Path), Photos: x.Thumb != "", InUse: u, LentOut: l, Belongs: belongsText(x), Accs: x.Accs}
 }
 
@@ -570,6 +572,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 	if name == "photo_upload_link" {
 		return s.mcpUploadLink(a, who)
 	}
+	if name == "merge_entry" {
+		return s.mcpMerge(a, who)
+	}
 	switch name {
 	case "search_inventory":
 		q, _ := a.str("query")
@@ -615,7 +620,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 			props[p.K] = p.V
 		}
 		return jsonResult(map[string]any{"id": f.ID, "kind": f.Kind, "name": f.Name, "type_id": f.TypeID, "label": f.Label, "code": f.Code, "extra_codes": aliases,
-			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "unit": f.Unit,
+			"location": pathText(f.Path), "category": f.Category, "tags": f.Tags, "quantity": f.Quantity, "many": f.Bulk, "unit": f.Unit,
 			"description": f.Description, "properties": props, "ports": f.Ports, "notes": f.Notes, "photos": len(f.Photos),
 			"in_use": f.InUse, "in_use_note": f.UseNote, "uses": f.Uses, "open_loans": f.Loans,
 			"contains": children, "accessories": accessoryList(f.Accs), "belongs_to": mainOf(f), "history": hist}), nil
@@ -723,6 +728,7 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		if q, ok := a.num("quantity"); ok {
 			e.Quantity = &q
 		}
+		e.Bulk, _ = a["bulk"].(bool)
 		e.Unit, _ = a.str("unit")
 		e.Description, _ = a.str("description")
 		e.Notes, _ = a.str("notes")
@@ -775,6 +781,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 		}
 		if q, ok := a.num("quantity"); ok {
 			p.Quantity = &q
+		}
+		if b, ok := a["bulk"].(bool); ok {
+			p.Bulk = &b
 		}
 		if pr, ok := a.props(); ok {
 			p.Props = &pr
@@ -1370,7 +1379,7 @@ func (s *Server) rpc(m rpcMsg, c caller) map[string]any {
 			}
 		}
 		res = map[string]any{"protocolVersion": v, "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo": map[string]any{"name": "wohin", "title": s.cfg.Title, "version": s.cfg.Version}, "instructions": mcpInstructions + bagInstructions}
+			"serverInfo": map[string]any{"name": "wohin", "title": s.cfg.Title, "version": s.cfg.Version}, "instructions": mcpInstructions + bagInstructions + stockInstructions}
 	case "ping":
 		res = map[string]any{}
 	case "tools/list":

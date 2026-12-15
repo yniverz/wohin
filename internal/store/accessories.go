@@ -347,6 +347,9 @@ func (s *Store) attachTx(tx queryer, accID, mainID int64, actor string) (Entry, 
 	if acc.Kind != KindItem || main.Kind != KindItem {
 		return acc, userErr("only items can belong to items (a box holds things instead)")
 	}
+	if acc.Bulk || main.Bulk {
+		return acc, userErr("loose stock (\"many\") cannot belong to an item or have accessories – add one single piece for that")
+	}
 	if accID == mainID {
 		return acc, userErr("an item cannot belong to itself")
 	}

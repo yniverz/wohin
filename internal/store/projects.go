@@ -332,6 +332,9 @@ func (s *Store) startUse(tx queryer, entryID int64, r UseRequest, actor string) 
 	if e.Kind != KindItem {
 		return Use{}, userErr("only items can be in use")
 	}
+	if e.Bulk {
+		return Use{}, errBulk(e)
+	}
 	used, nUses, err := usedUnits(tx, entryID)
 	if err != nil {
 		return Use{}, err

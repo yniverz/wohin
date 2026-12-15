@@ -265,6 +265,9 @@ func (s *Store) BagAdd(id int64, qty *int64, actor string) (BagAddResult, error)
 	if e.Kind != KindItem && e.Kind != KindBox {
 		return res, userErr("only items and boxes go into the bag")
 	}
+	if e.Bulk {
+		return res, errBulk(e)
+	}
 	if e.ParentID == nil {
 		return res, userErr("%q has no place", e.Name)
 	}

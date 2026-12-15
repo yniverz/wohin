@@ -34,6 +34,13 @@ type Loan struct {
 // today is the current date (local time of the server) as YYYY-MM-DD.
 func today() string { return time.Now().Format("2006-01-02") }
 
+// ensureBulk adds the "many" flag; it runs right after ensureLoans, before anything reads entries.
+func (s *Store) ensureBulk() error {
+	return addColumns(s.db, "entries", map[string]string{
+		"bulk": `ALTER TABLE entries ADD COLUMN bulk INTEGER NOT NULL DEFAULT 0`,
+	})
+}
+
 func (s *Store) ensureLoans() error {
 	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS loans (
 		id INTEGER PRIMARY KEY,
@@ -97,6 +104,9 @@ func (s *Store) SetInUse(id int64, on bool, note, actor string) (Entry, error) {
 	}
 	if e.Kind != KindItem {
 		return e, userErr("only items can be in use")
+	}
+	if on && e.Bulk {
+		return e, errBulk(e)
 	}
 	if on {
 		open, err := queryUses(tx, `WHERE u.entry_id = ? AND u.ended IS NULL`, id)
@@ -178,6 +188,9 @@ func (s *Store) lendTx(tx queryer, id int64, r LendRequest, actor string) (Loan,
 	}
 	if e.Kind != KindItem && e.Kind != KindBox {
 		return Loan{}, userErr("only items and boxes can be lent")
+	}
+	if e.Bulk {
+		return Loan{}, errBulk(e)
 	}
 	// lending to oneself is taking it along: a use of the built-in "with me" project (one concept, not two)
 	if isMe(r.Holder) && e.Kind == KindItem {
@@ -390,4 +403,9 @@ func (s *Store) OpenLoans() ([]Loan, error) {
 // Holders lists the names things were lent to, most frequent first (for suggestions).
 func (s *Store) Holders() ([]string, error) {
 	return s.strings(`SELECT holder FROM loans GROUP BY lower(holder) ORDER BY COUNT(*) DESC, MAX(since) DESC LIMIT 50`)
+}
+
+// errBulk: loose stock is never tracked piece by piece.
+func errBulk(e Entry) error {
+	return userErr("%q is loose stock (\"many\") – it is not tracked: just take one, or add a single piece (e.g. as an accessory) if it should be", e.Name)
 }

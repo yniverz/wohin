@@ -45,6 +45,10 @@ endpoint with its own OAuth authorization server.
   (`bag_open`, `bag_project`). Plain `Move`/`MoveQuantity` into the bag are refused (use `BagAdd`); `moveTx` clears
   `bag_from`. Unpack/return go through `placeFromBag` (plain counted stock rejoins matching stock, the bag entry is deleted).
   Never run a query while another one's rows are open – one DB connection, it deadlocks.
+- Loose stock ("many"): `entries.bulk` (added by `ensureBulk` right after `ensureLoans`, it is in `entryCols`/`summaryCols`),
+  quantity NULL; refused by `startUse`, `lendTx`, `SetInUse`, `BagAdd`, `AdjustQuantity`, attaching (`errBulk`); `connect.go` treats
+  it as always available. `merge.go` `MergeEntry` folds one item into another (photos, codes – the own code becomes an alias –,
+  notes, pieces; deletes an emptied type).
 - `internal/namer`: name from a photo – `Client` (server → worker, bearer token) and `Worker` (`wohin worker`: runs Claude
   Code headless, image as a stream-json content block, `--tools ""`, `--json-schema`; one request at a time). Server side
   `server/photoname.go`: shrinks the photo (`store.SmallJPEG`), sends all type names, accepts only type ids that exist.
