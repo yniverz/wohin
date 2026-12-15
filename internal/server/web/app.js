@@ -485,12 +485,13 @@ function syncViewport() {
 // touch screens: no automatic focus on a list's filter field – the keyboard would cover half of the list
 const touchScreen = () => window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 function focusUnlessTouch(el) { if (!touchScreen()) setTimeout(() => el.focus(), 50); }
-function closeDialog() { const d = $('dlg'); if (d.open) d.close(); }
+function closeDialog() { const d = $('dlg'); if (d.open) d.close(); document.documentElement.classList.remove('dialog-open'); } // the close event comes later (async)
 // onDialogClosed runs fn once when the dialog is really closed. Closing one dialog and opening the next in the same
 // click queues the first one's close event; it arrives while the next dialog is already open and must not end it.
-function onDialogClosed(fn) {
+// keep: stay registered for every close (otherwise it runs once).
+function onDialogClosed(fn, keep) {
   const d = $('dlg');
-  const l = () => { if (d.open) return; d.removeEventListener('close', l); fn(); };
+  const l = () => { if (d.open) return; if (!keep) d.removeEventListener('close', l); fn(); };
   d.addEventListener('close', l);
 }
 
@@ -2074,7 +2075,7 @@ function start() {
   $('nav-connect').textContent = t('connect');
   $('dlg-close').textContent = t('close');
   $('dlg-close').addEventListener('click', closeDialog);
-  $('dlg').addEventListener('close', () => { if (!$('dlg').open) document.documentElement.classList.remove('dialog-open'); }); // a late close event of the previous dialog must not unlock the next
+  onDialogClosed(() => document.documentElement.classList.remove('dialog-open'), true); // the page behind is free again
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncViewport);
     window.visualViewport.addEventListener('scroll', syncViewport);
