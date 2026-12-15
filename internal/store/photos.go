@@ -270,3 +270,17 @@ func tiffOrientation(t []byte) (int, error) {
 	}
 	return 0, nil
 }
+
+// SmallJPEG turns an uploaded image into an upright JPEG of at most max pixels on the long edge (for a language model).
+func SmallJPEG(data []byte, max int) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, userErr("not an image wohin can read (JPEG, PNG, GIF or WebP): %v", err)
+	}
+	small := orient2(scale(img, max), jpegOrientation(data))
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 82}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

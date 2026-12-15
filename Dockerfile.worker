@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# wohin worker: `wohin worker` + the Claude Code CLI. The wohin server sends it a photo and a question (what is this,
+# is it one of these types?) and it answers with Claude Code in headless mode (no tools, no MCP servers, no settings).
+# Auth: CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY – the wohin server never holds it.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/wohin ./cmd/wohin
+
+FROM node:24-bookworm-slim
+# pinned; bump deliberately (the worker relies on its headless flags: --input-format stream-json, --tools "", --json-schema …)
+ARG CLAUDE_CODE_VERSION=2.1.341
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && npm cache clean --force \
+ && claude --version
+COPY --from=build /out/wohin /usr/local/bin/wohin
+USER node
+WORKDIR /home/node
+ENV HOME=/home/node DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 WOHIN_WORKER_LISTEN=:8090 WOHIN_LISTEN=:8090
+EXPOSE 8090
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/wohin", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/wohin", "worker"]

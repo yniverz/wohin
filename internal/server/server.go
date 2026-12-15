@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yniverz/wohin/internal/namer"
 	"github.com/yniverz/wohin/internal/store"
 )
 
@@ -35,6 +36,8 @@ type Config struct {
 	Users map[string]bool
 	// PublicURL is the address wohin is reached at (QR codes on labels, OAuth issuer). Empty = from the request.
 	PublicURL string
+	// Namer: the worker that suggests a name from a photo (nil = feature off).
+	Namer *namer.Client
 }
 
 // Server wires the store into HTTP handlers.
@@ -192,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("POST /api/tokens", s.createToken)
 	app.HandleFunc("DELETE /api/tokens/{id}", s.revokeToken)
 	s.bagRoutes(app)
+	app.HandleFunc("POST /api/name-from-photo", s.photoName)
 
 	authed := s.withUser(app)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

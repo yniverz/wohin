@@ -14,8 +14,24 @@ services:
       # WOHIN_USER_HEADER: X-Remote-User
       # WOHIN_USERS: you@example.com         # optional: only these users
       # WOHIN_CODE_PREFIX: W-                # automatic codes: W-0001, W-0002 …
+      # optional: name suggestions from a photo (needs the worker below)
+      # WOHIN_NAMER_URL: http://wohin-worker:8090
+      # WOHIN_NAMER_TOKEN: change-me-too
     volumes:
       - data:/data
+
+  # optional worker for name suggestions from a photo (Claude Code in headless mode, no tools)
+  # wohin-worker:
+  #   image: ghcr.io/yniverz/wohin-worker:0.1
+  #   restart: unless-stopped
+  #   environment:
+  #     WOHIN_WORKER_TOKEN: change-me-too        # same as WOHIN_NAMER_TOKEN
+  #     CLAUDE_CODE_OAUTH_TOKEN: …               # from `claude setup-token` (or ANTHROPIC_API_KEY)
+  #     WOHIN_WORKER_MODEL: opus
+  #   read_only: true
+  #   tmpfs:
+  #     - /tmp:size=256m
+  #     - /home/node:size=64m
 
 volumes:
   data:

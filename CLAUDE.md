@@ -44,6 +44,10 @@ endpoint with its own OAuth authorization server.
   (`bag_open`, `bag_project`). Plain `Move`/`MoveQuantity` into the bag are refused (use `BagAdd`); `moveTx` clears
   `bag_from`. Unpack/return go through `placeFromBag` (plain counted stock rejoins matching stock, the bag entry is deleted).
   Never run a query while another one's rows are open – one DB connection, it deadlocks.
+- `internal/namer`: name from a photo – `Client` (server → worker, bearer token) and `Worker` (`wohin worker`: runs Claude
+  Code headless, image as a stream-json content block, `--tools ""`, `--json-schema`; one request at a time). Server side
+  `server/photoname.go`: shrinks the photo (`store.SmallJPEG`), sends all type names, accepts only type ids that exist.
+  Image `wohin-worker` (`Dockerfile.worker`, Claude Code version pinned there).
 - `internal/label`: label PNG (1-bit, 360 dpi pHYs, QR via `rsc.io/qr`, Go fonts) and `.lbx` (STORE zip of label.xml,
   prop.xml, 32-bit BMPs; 24 mm tape, PT-P700 band of 18 mm).
 - `internal/server`: routes and auth (`server.go`), JSON API + labels (`api.go`), OAuth 2.1 AS (`oauth.go`),

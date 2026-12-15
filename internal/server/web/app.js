@@ -119,6 +119,9 @@ const T = {
   returnAllQ: ['Alles im Rucksack an seinen alten Platz zurücklegen?', 'Put everything in the bag back where it came from?'], goesAlong: ['kommt mit', 'comes along'],
   withProject: ['mit Projekt', 'with project'],
   optional: ['optional', 'optional'],
+  photoSugBusy: ['Schaue mir das Foto an …', 'Looking at the photo …'], photoSugName: ['Vorschlag', 'Suggestion'],
+  photoSugType: ['Hast du schon', 'You already have'], photoSugNone: ['Kein Vorschlag', 'No suggestion'], take: ['Übernehmen', 'Use'],
+  photoSugHave: ['vorhanden', 'in stock'],
 };
 const t = (k) => (T[k] ? T[k][DE ? 0 : 1] : k);
 const KIND = { site: 'site', place: 'place', box: 'box', item: 'item' };
@@ -1234,7 +1237,9 @@ async function formView(o) {
   const pending = [];
   const previews = h('div', { class: 'photos' });
   const camera = h('input', { type: 'file', accept: 'image/*', multiple: true, onchange: () => {
+    const first = !pending.length;
     for (const file of camera.files) { pending.push(file); previews.append(h('img', { src: URL.createObjectURL(file), alt: '' })); }
+    if (first && camera.files.length && isItem && !editing) suggestFromPhoto(camera.files[0]);
     camera.value = '';
   } });
 
@@ -1291,6 +1296,41 @@ async function formView(o) {
     if (selType.description) typeCard.append(h('div', { class: 'muted small-text', text: selType.description }));
   };
   let typeTimer = 0, lastTypes = [];
+  // a name (and maybe one of the existing types) suggested from the first photo – only filled in on a tap
+  const photoSug = h('div', { class: 'suggest photosug' });
+  let sugSeq = 0;
+  const suggestFromPhoto = async (file) => {
+    const me = await getMe();
+    if (!me.photo_name) return;
+    const my = ++sugSeq;
+    photoSug.replaceChildren(h('span', { class: 'meta busyline', text: t('photoSugBusy') }));
+    try {
+      const fd = new FormData();
+      fd.append('photo', await shrinkPhoto(file), 'photo.jpg');
+      fd.append('lang', DE ? 'de' : 'en');
+      const r = await fetch('/api/name-from-photo', { method: 'POST', body: fd, headers: { 'X-Wohin': '1' }, credentials: 'same-origin' });
+      const res = await r.json().catch(() => ({}));
+      if (my !== sugSeq) return;
+      if (!r.ok || !res.name) { photoSug.replaceChildren(h('span', { class: 'meta', text: t('photoSugNone') + (res.error ? ' – ' + res.error : '') })); return; }
+      photoSug.replaceChildren();
+      if (res.type) {
+        photoSug.append(h('button', { type: 'button', class: 'small', onclick: async () => {
+          try { pickType(await api('GET', '/api/types/' + res.type.id)); photoSug.replaceChildren(); } catch (err) { fail(err); }
+        } }, h('span', {}, h('span', { text: t('photoSugType') + ': ' + res.type.name }), h('br'),
+          h('span', { class: 'why', text: [res.type.category, res.type.items ? res.type.items + '× ' + t('photoSugHave') : '', t('take')].filter(Boolean).join(' · ') }))));
+      }
+      if (!res.type || res.type.name.toLowerCase() !== res.name.toLowerCase()) {
+        photoSug.append(h('button', { type: 'button', class: 'small', onclick: () => {
+          f.name.value = res.name;
+          if (selType && selType.name.toLowerCase() !== res.name.toLowerCase()) { selType = null; showType(); }
+          loadSug();
+          photoSug.replaceChildren();
+        } }, h('span', {}, h('span', { text: t('photoSugName') + ': ' + res.name }), h('br'), h('span', { class: 'why', text: t('take') }))));
+      }
+    } catch (err) {
+      if (my === sugSeq) photoSug.replaceChildren(h('span', { class: 'meta', text: t('photoSugNone') }));
+    }
+  };
   const pickType = (x) => { selType = x; f.name.value = x ? x.name : f.name.value; typeOpts.hidden = true; showType(); loadSug(); };
   const loadTypes = () => {
     clearTimeout(typeTimer);
@@ -1319,7 +1359,7 @@ async function formView(o) {
     });
     f.name.addEventListener('focus', loadTypes);
     f.name.addEventListener('blur', () => setTimeout(() => { typeOpts.hidden = true; }, 150));
-    form.append(h('div', { class: 'field typepick' }, h('label', { text: t('whatIsIt') }), f.name, typeOpts), typeCard);
+    form.append(h('div', { class: 'field typepick' }, h('label', { text: t('whatIsIt') }), f.name, typeOpts, photoSug), typeCard);
     form.append(field(t('labelPh').split(' (')[0], f.label));
   } else {
     form.append(field(t('name'), f.name));
@@ -1886,6 +1926,22 @@ async function settingsView() {
 }
 
 // ---------- start
+// server facts (version, features), fetched once
+let meInfo = null;
+async function getMe() { if (!meInfo) meInfo = await api('GET', '/api/me').catch(() => ({})); return meInfo; }
+// a phone photo is several MB: send a ~1280 px JPEG instead (the server shrinks it again)
+async function shrinkPhoto(file) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+    return blob || file;
+  } catch (_) { return file; }
+}
+
 // ---------- the bag (Rucksack): things taken out for a project, unpacked all at once
 let bagState = null;
 const bagOn = () => !!(bagState && bagState.open);

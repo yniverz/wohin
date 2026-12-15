@@ -35,7 +35,7 @@ func decode(r *http.Request, v any) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": userFrom(r), "title": s.cfg.Title, "version": s.cfg.Version,
-		"public_url": s.publicURL(r)})
+		"public_url": s.publicURL(r), "photo_name": s.cfg.Namer != nil})
 }
 
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {

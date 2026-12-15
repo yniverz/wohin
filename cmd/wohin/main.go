@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yniverz/wohin/internal/namer"
 	"github.com/yniverz/wohin/internal/server"
 	"github.com/yniverz/wohin/internal/store"
 )
@@ -45,8 +46,11 @@ func main() {
 		case "version":
 			fmt.Println(version)
 			return
+		case "worker":
+			runWorker()
+			return
 		default:
-			fmt.Fprintln(os.Stderr, "usage: wohin [healthcheck|version]")
+			fmt.Fprintln(os.Stderr, "usage: wohin [healthcheck|version|worker]")
 			os.Exit(2)
 		}
 	}
@@ -72,6 +76,13 @@ func main() {
 		Users:      users,
 		PublicURL:  os.Getenv("WOHIN_PUBLIC_URL"),
 	}
+	if u := os.Getenv("WOHIN_NAMER_URL"); u != "" {
+		if os.Getenv("WOHIN_NAMER_TOKEN") == "" {
+			log.Error("WOHIN_NAMER_URL needs WOHIN_NAMER_TOKEN")
+			os.Exit(1)
+		}
+		cfg.Namer = &namer.Client{URL: u, Token: os.Getenv("WOHIN_NAMER_TOKEN")}
+	}
 	if cfg.UserHeader != "" && cfg.ProxyKey == "" {
 		log.Error("WOHIN_USER_HEADER needs WOHIN_PROXY_KEY – otherwise anyone could claim to be anyone")
 		os.Exit(1)
@@ -91,6 +102,25 @@ func main() {
 	}()
 	log.Info("wohin listening", "addr", listen, "version", version)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Error("listen", "err", err)
+		os.Exit(1)
+	}
+}
+
+// runWorker serves the name-from-photo worker: Claude Code in headless mode behind a bearer token.
+// Env: WOHIN_WORKER_TOKEN (required), WOHIN_WORKER_LISTEN (:8090), WOHIN_WORKER_MODEL (opus),
+// CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY for the CLI.
+func runWorker() {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	w := &namer.Worker{Token: os.Getenv("WOHIN_WORKER_TOKEN"), Model: env("WOHIN_WORKER_MODEL", "opus"), Log: log}
+	if w.Token == "" {
+		log.Error("WOHIN_WORKER_TOKEN is required")
+		os.Exit(1)
+	}
+	addr := env("WOHIN_WORKER_LISTEN", ":8090")
+	srv := &http.Server{Addr: addr, Handler: w.Handler(), ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 3 * time.Minute}
+	log.Info("wohin worker listening", "addr", addr, "model", w.Model, "version", version)
+	if err := srv.ListenAndServe(); err != nil {
 		log.Error("listen", "err", err)
 		os.Exit(1)
 	}

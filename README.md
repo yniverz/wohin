@@ -84,6 +84,22 @@ The proxy must let these paths through **without** its sign-in, because MCP clie
 home-screen icons without cookies, so behind a sign-in "add to home screen" may get no icon. Everything else – the
 UI, the API and the OAuth consent page `/authorize` – belongs behind the sign-in.
 
+## Name from a photo (optional)
+
+While adding an item, its first photo can suggest a name – and one of your existing types if it is the same kind of
+thing. Nothing is filled in until you tap the suggestion. The model runs in a second container, `wohin worker`
+(image `ghcr.io/yniverz/wohin-worker`: Claude Code in headless mode without tools), so wohin itself never holds the
+model's credentials. The photo (downscaled to 1024 px) and the names of your types go to the model.
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `WOHIN_NAMER_URL`, `WOHIN_NAMER_TOKEN` | wohin | the worker's address (e.g. `http://wohin-worker:8090`) and a shared secret |
+| `WOHIN_WORKER_TOKEN` | worker | the same shared secret |
+| `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` | worker | credentials for Claude Code (`claude setup-token`) |
+| `WOHIN_WORKER_MODEL` | worker | model (default `opus`) |
+
+See `compose.example.yml`. Without `WOHIN_NAMER_URL` the feature is off.
+
 ## Claude / MCP
 
 Connector URL: `https://<your wohin>/mcp`.

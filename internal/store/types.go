@@ -676,3 +676,30 @@ func writeTypePorts(q queryer, typeID int64, ports []Port, ids []int64) error {
 	}
 	return nil
 }
+
+// TypeName is a type in short: what a language model needs to recognise it.
+type TypeName struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Category string `json:"category,omitempty"`
+	Items    int    `json:"items"`
+}
+
+// TypeNames lists all types (most items first), at most limit.
+func (s *Store) TypeNames(limit int) ([]TypeName, error) {
+	rows, err := s.db.Query(`SELECT t.id, t.name, t.category, (SELECT COUNT(*) FROM entries e WHERE e.type_id = t.id)
+		FROM types t ORDER BY 4 DESC, t.name LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TypeName{}
+	for rows.Next() {
+		var x TypeName
+		if err := rows.Scan(&x.ID, &x.Name, &x.Category, &x.Items); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
