@@ -157,8 +157,14 @@ dialog { width: min(560px, calc(100vw - 24px)); }
 /* Stipple's ":where(body > :not(canvas))" makes every child of body position: relative – for a modal <dialog> in the
    top layer that means "absolute at the top of the document", so with the page scrolled down it opened out of view.
    A modal dialog stays fixed in the middle of the visible viewport. */
-dialog[open] { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: min(94vh, 94dvh); }
-dialog[open] .dialog-body { max-height: calc(min(94vh, 94dvh) - 58px); }
+/* It is sized and placed by the part of the screen that is really visible: --vvt/--vvh come from visualViewport
+   (app.js), which shrinks when the on-screen keyboard opens – vh/dvh do not, so a long list stuck out below the screen
+   on phones and swipes moved the page behind it. Header stays, the body scrolls on its own. */
+dialog[open] { position: fixed; inset: var(--vvt, 0px) 0 calc(100% - var(--vvt, 0px) - var(--vvh, 100dvh)) 0; margin: auto;
+  height: fit-content; max-height: calc(var(--vvh, 100dvh) - 16px); display: flex; flex-direction: column; overflow: hidden; }
+dialog[open] .dialog-head { flex: none; }
+dialog[open] .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+html.dialog-open, html.dialog-open body { overflow: hidden; }   /* the page behind a dialog stays put */
 
 @media (max-width: 860px) {
   /* phones: one scroll area – the page itself – instead of Stipple's inner view scroller (two nested scroll areas

@@ -380,7 +380,7 @@ function pickItem(title, exclude, onPick) {
     openDialog(title, h('div', {}, q, err, h('div', { class: 'field' }, list)));
     onDialogClosed(() => resolve(null));
     draw();
-    setTimeout(() => q.focus(), 50);
+    focusUnlessTouch(q);
   });
 }
 
@@ -467,10 +467,24 @@ function openDialog(title, body) {
   $('dlg-title').textContent = title;
   const b = $('dlg-body');
   b.replaceChildren(body);
+  b.scrollTop = 0;
   const d = $('dlg');
   if (!d.open) d.showModal();
+  document.documentElement.classList.add('dialog-open');
+  syncViewport();
   return d;
 }
+// the visible part of the screen (smaller while the on-screen keyboard is open) – dialogs are sized by it (app.css)
+function syncViewport() {
+  const v = window.visualViewport;
+  if (!v) return;
+  const st = document.documentElement.style;
+  st.setProperty('--vvh', Math.round(v.height) + 'px');
+  st.setProperty('--vvt', Math.round(v.offsetTop) + 'px');
+}
+// touch screens: no automatic focus on a list's filter field – the keyboard would cover half of the list
+const touchScreen = () => window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+function focusUnlessTouch(el) { if (!touchScreen()) setTimeout(() => el.focus(), 50); }
 function closeDialog() { const d = $('dlg'); if (d.open) d.close(); }
 // onDialogClosed runs fn once when the dialog is really closed. Closing one dialog and opening the next in the same
 // click queues the first one's close event; it arrives while the next dialog is already open and must not end it.
@@ -933,7 +947,7 @@ async function pickLocation(title, opts) {
     const d = openDialog(title, body);
     onDialogClosed(() => resolve(null));
     draw();
-    setTimeout(() => filter.focus(), 50);
+    focusUnlessTouch(filter);
   });
 }
 
@@ -2060,6 +2074,12 @@ function start() {
   $('nav-connect').textContent = t('connect');
   $('dlg-close').textContent = t('close');
   $('dlg-close').addEventListener('click', closeDialog);
+  $('dlg').addEventListener('close', () => { if (!$('dlg').open) document.documentElement.classList.remove('dialog-open'); }); // a late close event of the previous dialog must not unlock the next
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewport);
+    window.visualViewport.addEventListener('scroll', syncViewport);
+  }
+  syncViewport();
   document.documentElement.lang = DE ? 'de' : 'en';
   updateNav();
   setupSearch();
