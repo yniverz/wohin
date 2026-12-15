@@ -128,6 +128,8 @@ func (s *Server) Handler() http.Handler {
 	open.HandleFunc("POST /register", s.register)
 	open.HandleFunc("POST /token", s.token)
 	open.HandleFunc("/mcp", s.mcp)
+	open.HandleFunc("GET /u/{token}", s.uploadGet)
+	open.HandleFunc("POST /u/{token}", s.uploadPost)
 
 	app := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
@@ -219,7 +221,7 @@ func (s *Server) Handler() http.Handler {
 
 // isOpenPath: the paths the reverse proxy lets through without SSO (MCP clients call them from their servers).
 func isOpenPath(p string) bool {
-	return p == "/mcp" || p == "/token" || p == "/register" || strings.HasPrefix(p, "/.well-known/")
+	return p == "/mcp" || p == "/token" || p == "/register" || strings.HasPrefix(p, "/.well-known/") || strings.HasPrefix(p, "/u/")
 }
 
 func noCache(h http.Handler) http.Handler {

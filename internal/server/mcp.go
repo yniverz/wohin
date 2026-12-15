@@ -567,6 +567,9 @@ func (s *Server) runTool(name string, a args, who string) (map[string]any, error
 	if strings.HasPrefix(name, "bag_") {
 		return s.runBagTool(name, a, who)
 	}
+	if name == "photo_upload_link" {
+		return s.mcpUploadLink(a, who)
+	}
 	switch name {
 	case "search_inventory":
 		q, _ := a.str("query")

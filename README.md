@@ -79,7 +79,9 @@ put it behind an authenticating reverse proxy:
 | `WOHIN_DATA`, `WOHIN_LISTEN` | data directory (default `./data`, image `/data`) and listen address (default `:8080`) |
 
 The proxy must let these paths through **without** its sign-in, because MCP clients call them from their own servers
-(wohin authenticates them itself with OAuth): `/mcp`, `/token`, `/register`, `/.well-known/`. Optionally also
+(wohin authenticates them itself with OAuth): `/mcp`, `/token`, `/register`, `/.well-known/`. Also `/u/` for upload
+links: the MCP tool `photo_upload_link` gives Claude a link (random secret, 24 h, up to 10 photos, one entry only) that
+the user opens on the phone to add photos – a chat can see images but cannot pass them on. Optionally also
 `/static/` (public files only: styles, scripts, icons, the web app manifest) – browsers fetch the manifest and
 home-screen icons without cookies, so behind a sign-in "add to home screen" may get no icon. Everything else – the
 UI, the API and the OAuth consent page `/authorize` – belongs behind the sign-in.

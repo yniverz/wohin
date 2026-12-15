@@ -12,7 +12,8 @@ endpoint with its own OAuth authorization server.
 3. Secrets: the proxy key is only compared in constant time; OAuth codes and tokens are stored as SHA-256 hashes only.
    Never log tokens, codes or the proxy key.
 4. Identity comes from the reverse proxy's user header and is trusted **only** together with the proxy key. The open
-   paths (`/mcp`, `/token`, `/register`, `/.well-known/`) never see a user – they authenticate with OAuth.
+   paths (`/mcp`, `/token`, `/register`, `/.well-known/`, `/u/`) never see a user – they authenticate with OAuth, or (`/u/<secret>`,
+   upload links in `store/uploads.go` + `server/upload.go`) with a hashed single-entry secret that only adds photos.
 5. UI: plain HTML/CSS/JS in `internal/server/web` (embedded), Stipple design system vendored unchanged
    (`stipple.css`, `stipple-bg.js`, v1.1.1 – update by copying `src/` from the Stipple repo), product styles in
    `app.css`. User text only via `textContent`, no inline scripts or `style=""` attributes (strict CSP).

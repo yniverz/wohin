@@ -209,3 +209,9 @@ body.has-bagbar .toasts { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .list .accrow .bagcheck { display: flex; align-items: center; padding-left: 16px; flex: none; }
 .list .accrow .bagcheck + .li { padding-left: 10px; }
 
+
+/* upload link page (/u/<secret>) */
+.upload-page { max-width: 560px; margin: 0 auto; padding: 16px; }
+.upload-page .up-name { margin: 4px 0 14px; }
+.upload-page .up-pick { display: flex; justify-content: center; padding: 14px; font-size: 16px; }
+.upload-page .up-done img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 2px solid var(--ok, #3a9d5d); display: block; }
